@@ -1,0 +1,47 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Cloud LARP",
+  "version": "0.1.0",
+  "identifier": "com.cloudlarp.client",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Cloud LARP",
+        "width": 430,
+        "height": 720,
+        "minWidth": 380,
+        "minHeight": 620,
+        "resizable": false,
+        "center": true,
+        "decorations": false,
+        "visible": false
+      }
+    ],
+    "trayIcon": {
+      "iconPath": "icons/tray-offline.png",
+      "iconAsTemplate": false,
+      "title": "Cloud LARP"
+    },
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "resources": ["icons/tray-offline.png", "icons/tray-connecting.png", "icons/tray-online.png", "icons/tray-error.png"],
+    "externalBin": ["binaries/easytier-core", "binaries/easytier-cli"],
+    "linux": {
+      "deb": {
+        "depends": ["pkexec | policykit-1"]
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+# Node / Vite
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Rust / Tauri
+target/
+src-tauri/gen/
+src-tauri/binaries/
+src-tauri/resources/easytier/
+
+# Local app data / logs
+*.log
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
