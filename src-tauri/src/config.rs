@@ -137,7 +137,14 @@ pub fn validate_network_fields(name: &str, secret: &str) -> Result<(), String> {
 /// do app ou pela variável de ambiente CLOUD_LARP_PUBLIC_NODES (um URI por linha).
 /// Também aceita discovery URLs (https://..., txt://..., srv://...).
 pub fn default_public_nodes() -> Vec<String> {
-    vec![]
+    [
+        "tcp://150.158.142.253:11010",
+        "tcp://8.210.149.248:11010",
+        "tcp://96.9.229.212:11010",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
 }
 
 pub fn load_store(path: &Path) -> Store {

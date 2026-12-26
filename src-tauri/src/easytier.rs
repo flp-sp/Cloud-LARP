@@ -124,6 +124,8 @@ fn rpc_args() -> Vec<String> {
     vec![
         "--rpc-portal".to_string(),
         format!("127.0.0.1:{RPC_PORT}"),
+        "--rpc-portal-whitelist".to_string(),
+        "127.0.0.1,::1".to_string(),
     ]
 }
 
@@ -161,7 +163,19 @@ pub fn start_core(config_path: &Path, log_path: &Path, pid_path: &Path) -> Resul
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        // Win32 ERROR_ELEVATION_REQUIRED (740): o core precisa criar o adaptador TUN.
+        match spawn_direct(&core, &args, log, log_err, pid_path) {
+            Ok(()) => {}
+            Err(e) if e.contains("740") || e.contains("eleva") => {
+                spawn_elevated_windows(&core, &args, pid_path)?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         spawn_direct(&core, &args, log, log_err, pid_path)?;
     }
@@ -232,10 +246,45 @@ fn spawn_direct(
         cmd.process_group(0);
     }
 
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        cmd.creation_flags(DETACHED_PROCESS);
+    }
+
     let child: Child = cmd
         .spawn()
         .map_err(|e| format!("Falha ao iniciar easytier-core: {e}"))?;
     let _ = fs::write(pid_path, child.id().to_string());
+    Ok(())
+}
+
+#[cfg(windows)]
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+#[cfg(windows)]
+fn spawn_elevated_windows(core: &Path, args: &[String], pid_path: &Path) -> Result<(), String> {
+    let arg_list = args
+        .iter()
+        .map(|a| ps_quote(a))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let script = format!(
+        "$p = Start-Process -FilePath {} -ArgumentList @({}) -Verb RunAs -WindowStyle Hidden -PassThru; Set-Content -Path {} -Value $p.Id",
+        ps_quote(&core.display().to_string()),
+        arg_list,
+        ps_quote(&pid_path.display().to_string()),
+    );
+    let status = Command::new("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+        .status()
+        .map_err(|e| format!("Falha ao solicitar elevação no Windows: {e}"))?;
+    if !status.success() {
+        return Err("Elevação (UAC) cancelada ou negada.".to_string());
+    }
     Ok(())
 }
 
@@ -372,6 +421,10 @@ fn parse_peers(raw: &str) -> Vec<PeerInfo> {
     list.iter()
         .filter_map(|item| {
             let obj = item.get("result").unwrap_or(item).get("value").unwrap_or(item);
+            // O EasyTier inclui a própria máquina na lista com cost = "Local".
+            if obj.get("cost").and_then(|v| v.as_str()) == Some("Local") {
+                return None;
+            }
             if obj.get("hostname").is_none() && obj.get("ipv4").is_none() {
                 return None;
             }

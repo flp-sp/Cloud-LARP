@@ -71,22 +71,19 @@ fn persist(state: &CoreState) {
     }
 }
 
-fn set_tray_icon(app: &AppHandle, status: &str) {
-    let name = match status {
-        "connected" => "tray-online.png",
-        "connecting" => "tray-connecting.png",
-        "error" => "tray-error.png",
-        _ => "tray-offline.png",
+fn tray_image(status: &str) -> Image<'static> {
+    let bytes: &[u8] = match status {
+        "connected" => include_bytes!("../icons/tray-online.png"),
+        "connecting" => include_bytes!("../icons/tray-connecting.png"),
+        "error" => include_bytes!("../icons/tray-error.png"),
+        _ => include_bytes!("../icons/tray-offline.png"),
     };
-    if let Ok(dir) = app.path().resource_dir() {
-        let icon_path = dir.join("icons").join(name);
-        if let Ok(image) = Image::from_path(icon_path) {
-            if let Some(tray) = app.tray_by_id("main-tray") {
-                let _ = tray.set_icon(Some(image));
-            }
-        }
-    }
+    Image::from_bytes(bytes).unwrap_or_else(|_| Image::new(&[], 1, 1))
+}
+
+fn set_tray_icon(app: &AppHandle, status: &str) {
     if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_icon(Some(tray_image(status)));
         let label = match status {
             "connected" => "Cloud LARP · Conectado",
             "connecting" => "Cloud LARP · Conectando...",
@@ -338,17 +335,8 @@ fn build_tray(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let menu = Menu::with_items(app, &[&show, &toggle, &quit]).map_err(|e| e.to_string())?;
 
-    let initial_icon = app
-        .path()
-        .resource_dir()
-        .ok()
-        .and_then(|dir| Image::from_path(dir.join("icons/tray-offline.png")).ok())
-        .unwrap_or_else(|| {
-            Image::from_bytes(include_bytes!("../icons/tray-offline.png"))
-                .unwrap_or_else(|_| Image::new(&[], 1, 1))
-        });
     TrayIconBuilder::with_id("main-tray")
-        .icon(initial_icon)
+        .icon(tray_image("disconnected"))
         .menu(&menu)
         .tooltip("Cloud LARP")
         .on_menu_event(move |app, event| match event.id.as_ref() {
