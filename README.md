@@ -1,6 +1,13 @@
-# Cloud LARP
+<p align="center">
+  <img src="assets/logo.png" alt="Cloud LARP" width="480">
+</p>
 
-Rede privada entre computadores para **jogos LAN, compartilhamento de arquivos e acesso remoto**, no estilo Radmin VPN — **sem login, sem cadastro e sem servidor de contas**.
+<h1 align="center">Cloud LARP</h1>
+
+<p align="center">
+  Rede privada entre computadores para <strong>jogos LAN, compartilhamento de arquivos e acesso remoto</strong>,
+  no estilo Radmin VPN — <strong>sem login, sem cadastro e sem servidor de contas</strong>.
+</p>
 
 O cliente gera (ou recebe) apenas um par **nome da rede + senha**. Quem usa o mesmo par entra na mesma rede virtual, recebe um IP automático e passa a ver os outros computadores, com tráfego criptografado de ponta a ponta.
 
@@ -47,17 +54,31 @@ pnpm easytier:fetch        # baixa easytier-core + easytier-cli v2.7.2 com verif
 pnpm check                 # tsc + cargo check
 cargo test --manifest-path src-tauri/Cargo.toml
 pnpm tauri dev             # roda o cliente em modo desenvolvimento
-pnpm tauri build           # gera instalador (.deb / .rpm / AppImage no Linux, .msi no Windows)
+pnpm tauri build           # gera instalador (.deb / .rpm / AppImage no Linux, .msi/.exe no Windows)
 ```
 
 Para gerar os ícones do app/bandeja e a versão otimizada `ui/logo.png` a partir de `assets/logo.png`: `python3 scripts/generate-icons.py`.
 
-No Linux, para empacotar `.deb` é necessário ter as bibliotecas de desenvolvimento do WebKit/GTK e do appindicator (`libayatana-appindicator3-dev` ou `libappindicator-gtk3-devel`); o pacote instalado declara `pkexec | policykit-1` como dependência.
+No Linux, para empacotar `.deb`/`.rpm` é necessário ter as bibliotecas de desenvolvimento do WebKit/GTK e do appindicator (`libayatana-appindicator3-dev` ou `libappindicator-gtk3-devel`); o pacote `.deb` declara `pkexec | policykit-1` como dependência.
+
+### Builds automatizados (GitHub Actions)
+
+O workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) gera os instaladores em cada plataforma:
+
+| Plataforma | Arquivos |
+| --- | --- |
+| Windows x64 | `.msi` (WiX) e `.exe` (NSIS) |
+| Windows ARM64 | `.msi` (WiX) |
+| Linux x64 | `.deb` e `.rpm` |
+| Linux ARM64 | `.deb` e `.rpm` |
+
+Ele é disparado manualmente na aba **Actions** (*Run workflow*), em pull requests e ao enviar uma tag `v*` (ex.: `v0.1.0`). Em qualquer execução os instaladores ficam disponíveis como artefatos do workflow; ao enviar uma tag `v*`, também é publicada uma **GitHub Release** com os arquivos e `SHA256SUMS`.
 
 ## Estrutura
 
 ```text
-assets/                  # banner e branding
+assets/                  # banner/logo e branding
+.github/workflows/       # builds automatizados (Windows, .deb, .rpm)
 sdd/                     # constituição, steering e specs (001, 002)
 ui/                      # interface HTML/CSS/TypeScript
 src-tauri/               # backend Rust (config, ciclo de vida do core, tray, IPC)
