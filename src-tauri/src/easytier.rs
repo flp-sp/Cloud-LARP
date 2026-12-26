@@ -47,7 +47,7 @@ pub fn generate_toml(network: &Network, nodes: &[String]) -> String {
     out.push_str("enable_encryption = true\n");
     for uri in nodes {
         let uri = uri.trim();
-        if uri.is_empty() {
+        if !crate::config::is_valid_node_uri(uri) {
             continue;
         }
         out.push_str("\n[[peer]]\n");
@@ -62,7 +62,7 @@ fn escape_toml(value: &str) -> String {
 
 /// Nome do binário sidecar esperado pelo Tauri (`<name>-<target-triple>`).
 fn target_triple() -> &'static str {
-    match (cfg!(target_os), cfg!(target_arch)) {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
         ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
         ("windows", "x86_64") => "x86_64-pc-windows-msvc",

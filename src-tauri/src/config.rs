@@ -78,7 +78,7 @@ pub fn parse_invite(input: &str) -> Result<InviteData, String> {
     let trimmed = input.trim();
     if let Some(rest) = trimmed.strip_prefix("larp://join/") {
         let (name, secret) = rest
-            .split_once('?s=')
+            .split_once("?s=")
             .ok_or_else(|| "Convite inválido: falta a senha.".to_string())?;
         let name = name.trim();
         let secret = secret.trim();
@@ -192,9 +192,17 @@ pub fn effective_public_nodes(app_data_dir: &Path, store: &Store) -> Vec<String>
 fn split_nodes(raw: &str) -> Vec<String> {
     raw.lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter(|line| is_valid_node_uri(line))
         .map(str::to_string)
         .collect()
+}
+
+pub fn is_valid_node_uri(uri: &str) -> bool {
+    [
+        "tcp://", "udp://", "quic://", "ws://", "wss://", "http://", "https://", "txt://", "srv://",
+    ]
+    .iter()
+    .any(|scheme| uri.starts_with(scheme))
 }
 
 pub fn store_path(app_data_dir: &Path) -> PathBuf {

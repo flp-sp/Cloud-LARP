@@ -9,12 +9,12 @@ use easytier::{fetch_status, read_log_tail, start_core, stop_core, write_config,
 use serde::Serialize;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppStateView {
@@ -40,7 +40,7 @@ struct CoreState {
     started_at: Option<Instant>,
 }
 
-struct AppState(Mutex<CoreState>);
+struct AppState(Arc<Mutex<CoreState>>);
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -78,7 +78,8 @@ fn set_tray_icon(app: &AppHandle, status: &str) {
         "error" => "tray-error.png",
         _ => "tray-offline.png",
     };
-    if let Ok(icon_path) = app.path().resource_dir().join("icons").join(name).canonicalize() {
+    if let Ok(dir) = app.path().resource_dir() {
+        let icon_path = dir.join("icons").join(name);
         if let Ok(image) = Image::from_path(icon_path) {
             if let Some(tray) = app.tray_by_id("main-tray") {
                 let _ = tray.set_icon(Some(image));
@@ -135,10 +136,10 @@ fn stop_network(app: &AppHandle, guard: &mut CoreState) {
     emit_state(app, guard);
 }
 
-fn spawn_poller(app: AppHandle, shared: tauri::State<'_, AppState>) {
+fn spawn_poller(app: AppHandle, state: Arc<Mutex<CoreState>>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(2));
-        let mut guard = shared.0.lock().unwrap();
+        let mut guard = state.lock().unwrap();
         if guard.status == "connecting" || guard.status == "connected" {
             let (node, peers, err) = fetch_status();
             if let Some(node) = node {
@@ -310,16 +311,7 @@ fn set_public_nodes(
         .filter(|s| !s.is_empty())
         .collect();
     for uri in &cleaned {
-        let ok = uri.starts_with("tcp://")
-            || uri.starts_with("udp://")
-            || uri.starts_with("quic://")
-            || uri.starts_with("ws://")
-            || uri.starts_with("wss://")
-            || uri.starts_with("http://")
-            || uri.starts_with("https://")
-            || uri.starts_with("txt://")
-            || uri.starts_with("srv://");
-        if !ok {
+        if !config::is_valid_node_uri(uri) {
             return Err(format!("URI de nó inválida: {uri}"));
         }
     }
@@ -328,6 +320,13 @@ fn set_public_nodes(
     persist(&guard);
     emit_state(&app, &guard);
     Ok(cleaned)
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 fn build_tray(app: &AppHandle) -> Result<(), String> {
@@ -339,25 +338,40 @@ fn build_tray(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let menu = Menu::with_items(app, &[&show, &toggle, &quit]).map_err(|e| e.to_string())?;
 
+    let initial_icon = app
+        .path()
+        .resource_dir()
+        .ok()
+        .and_then(|dir| Image::from_path(dir.join("icons/tray-offline.png")).ok())
+        .unwrap_or_else(|| {
+            Image::from_bytes(include_bytes!("../icons/tray-offline.png"))
+                .unwrap_or_else(|_| Image::new(&[], 1, 1))
+        });
     TrayIconBuilder::with_id("main-tray")
-        .icon(Image::from_path(app.path().resource_dir().join("icons/tray-offline.png"))
-            .unwrap_or_else(|_| Image::new(vec![], 1, 1)))
+        .icon(initial_icon)
         .menu(&menu)
         .tooltip("Cloud LARP")
         .on_menu_event(move |app, event| match event.id.as_ref() {
-            "show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
+            "show" => show_main_window(app),
             "toggle" => {
                 let state = app.state::<AppState>();
                 let mut guard = state.0.lock().unwrap();
                 if guard.status == "connected" || guard.status == "connecting" {
                     stop_network(app, &mut guard);
-                } else if let Some(net) = guard.store.networks.first().cloned() {
-                    let _ = start_network(app, &mut guard, net);
+                } else {
+                    let choice = guard.active.clone().or_else(|| {
+                        guard
+                            .store
+                            .active_id
+                            .as_ref()
+                            .and_then(|id| guard.store.networks.iter().find(|n| &n.id == id))
+                            .cloned()
+                    }).or_else(|| guard.store.networks.first().cloned());
+                    if let Some(net) = choice {
+                        let _ = start_network(app, &mut guard, net);
+                    } else {
+                        show_main_window(app);
+                    }
                 }
             }
             "quit" => app.exit(0),
@@ -370,10 +384,7 @@ fn build_tray(app: &AppHandle) -> Result<(), String> {
                 ..
             } = event
             {
-                if let Some(window) = tray.app_handle().get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                show_main_window(tray.app_handle());
             }
         })
         .build(app)
@@ -407,17 +418,18 @@ pub fn run() {
                 error: None,
                 started_at: None,
             };
-            app.manage(AppState(Mutex::new(core)));
+            app.manage(AppState(Arc::new(Mutex::new(core))));
 
             build_tray(app.handle())?;
+            show_main_window(app.handle());
 
             let handle = app.handle().clone();
-            let shared = app.state::<AppState>();
+            let shared = app.state::<AppState>().0.clone();
             if let Some(net) = auto_network {
-                let mut guard = shared.0.lock().unwrap();
+                let mut guard = shared.lock().unwrap();
                 let _ = start_network(&handle, &mut guard, net);
             } else {
-                let guard = shared.0.lock().unwrap();
+                let guard = shared.lock().unwrap();
                 emit_state(&handle, &guard);
             }
 
