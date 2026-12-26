@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import logoUrl from './logo.png';
 
 interface Network {
   id: string;
@@ -51,11 +52,16 @@ const state = {
   networks: [] as Network[],
   tab: 'join' as Tab,
   invite: null as Network | null,
+  inviteCode: '' as string,
+  joinName: '' as string,
+  joinSecret: '' as string,
   nodeDraft: '' as string,
+  nodeDraftInitialized: false,
   toast: null as { text: string; error: boolean } | null,
 };
 
 const app = document.getElementById('app')!;
+let lastSnapshot = '';
 
 function esc(value: string): string {
   return value
@@ -85,10 +91,22 @@ async function refresh(): Promise<void> {
     ]);
     state.view = view;
     state.networks = networks;
-    if (!state.nodeDraft) {
+    if (!state.nodeDraftInitialized) {
       state.nodeDraft = view.public_nodes.join('\n');
+      state.nodeDraftInitialized = true;
     }
-    render();
+    // Evita re-renderizar (e limpar campos em edição) quando nada mudou.
+    const snapshot = JSON.stringify({
+      view: { ...view, logs: state.tab === 'status' ? view.logs : [] },
+      networks,
+      tab: state.tab,
+      invite: state.invite?.id ?? null,
+      toast: state.toast?.text ?? null,
+    });
+    if (snapshot !== lastSnapshot) {
+      lastSnapshot = snapshot;
+      render();
+    }
   } catch (e) {
     showToast(`Erro ao consultar estado: ${String(e)}`, true);
   }
@@ -144,16 +162,16 @@ function renderJoinPanel(): string {
         <h2>Entrar em uma rede</h2>
         <p class="hint">Informe o nome e a senha usados por quem criou a rede, ou cole um código de convite <code>larp://...</code>.</p>
         <label class="field"><span>Código de convite (opcional)</span>
-          <input id="invite-code" type="text" placeholder="larp://join/..." autocomplete="off" />
+          <input id="invite-code" type="text" placeholder="larp://join/..." autocomplete="off" value="${esc(state.inviteCode)}" />
         </label>
         <div class="btn-row" style="margin-bottom:10px">
           <button class="btn btn-secondary" data-action="parse-invite">Preencher</button>
         </div>
         <label class="field"><span>Nome da rede</span>
-          <input id="join-name" type="text" placeholder="ex.: larp-a1b2c3" autocomplete="off" />
+          <input id="join-name" type="text" placeholder="ex.: larp-a1b2c3" autocomplete="off" value="${esc(state.joinName)}" />
         </label>
         <label class="field"><span>Senha da rede</span>
-          <input id="join-secret" type="text" placeholder="Senha compartilhada" autocomplete="off" />
+          <input id="join-secret" type="text" placeholder="Senha compartilhada" autocomplete="off" value="${esc(state.joinSecret)}" />
         </label>
         <button class="btn btn-primary" data-action="join-network">Salvar e conectar</button>
       </div>
@@ -237,7 +255,7 @@ function render(): void {
 
   app.innerHTML = `
     <div class="titlebar">
-      <div class="brand-mini"><span>Cloud LARP</span></div>
+      <div class="brand-mini">${CLOUD_ICON}<span>Cloud LARP</span></div>
       <div class="window-actions">
         <button data-action="minimize" title="Minimizar">—</button>
         <button class="close" data-action="close" title="Fechar">✕</button>
@@ -245,8 +263,7 @@ function render(): void {
     </div>
     <div class="shell">
       <div class="header">
-        <div class="logo ${connected ? 'connected' : ''}">${CLOUD_ICON}</div>
-        <h1>Cloud <span>LARP</span></h1>
+        <img class="brand-logo ${connected ? 'connected' : ''}" src="${logoUrl}" alt="Cloud LARP" />
         <p>Rede privada entre computadores · sem login</p>
       </div>
 
@@ -295,6 +312,7 @@ function bindEvents(): void {
   app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.tab = btn.dataset.tab as Tab;
+      lastSnapshot = '';
       render();
     });
   });
@@ -302,6 +320,17 @@ function bindEvents(): void {
   app.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((btn) => {
     btn.addEventListener('click', () => void handleAction(btn.dataset.action!, btn.dataset.id));
   });
+
+  const bindInput = (id: string, key: 'inviteCode' | 'joinName' | 'joinSecret' | 'nodeDraft') => {
+    const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+    el?.addEventListener('input', () => {
+      state[key] = el.value;
+    });
+  };
+  bindInput('invite-code', 'inviteCode');
+  bindInput('join-name', 'joinName');
+  bindInput('join-secret', 'joinSecret');
+  bindInput('nodes-input', 'nodeDraft');
 }
 
 async function handleAction(action: string, id?: string): Promise<void> {
@@ -333,11 +362,10 @@ async function handleAction(action: string, id?: string): Promise<void> {
       return;
     }
     case 'parse-invite': {
-      const code = (document.getElementById('invite-code') as HTMLInputElement | null)?.value ?? '';
       try {
-        const data = await invoke<InviteData>('parse_invite_code', { code });
-        (document.getElementById('join-name') as HTMLInputElement).value = data.name;
-        (document.getElementById('join-secret') as HTMLInputElement).value = data.secret;
+        const data = await invoke<InviteData>('parse_invite_code', { code: state.inviteCode });
+        state.joinName = data.name;
+        state.joinSecret = data.secret;
         showToast('Convite preenchido.');
       } catch (e) {
         showToast(String(e), true);
@@ -345,11 +373,15 @@ async function handleAction(action: string, id?: string): Promise<void> {
       return;
     }
     case 'join-network': {
-      const name = (document.getElementById('join-name') as HTMLInputElement)?.value ?? '';
-      const secret = (document.getElementById('join-secret') as HTMLInputElement)?.value ?? '';
       try {
-        const net = await invoke<Network>('join_network', { name, secret });
+        const net = await invoke<Network>('join_network', {
+          name: state.joinName,
+          secret: state.joinSecret,
+        });
         state.invite = net;
+        state.inviteCode = '';
+        state.joinSecret = '';
+        lastSnapshot = '';
         await invoke('connect_network', { id: net.id });
         await refresh();
         showToast('Conectando à rede...');
@@ -399,8 +431,7 @@ async function handleAction(action: string, id?: string): Promise<void> {
       }
       return;
     case 'save-nodes': {
-      const raw = (document.getElementById('nodes-input') as HTMLTextAreaElement)?.value ?? '';
-      const nodes = raw.split('\n').map((s) => s.trim()).filter(Boolean);
+      const nodes = state.nodeDraft.split('\n').map((s) => s.trim()).filter(Boolean);
       try {
         await invoke('set_public_nodes', { nodes });
         showToast('Nós públicos salvos.');

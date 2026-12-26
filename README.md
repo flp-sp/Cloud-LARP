@@ -50,7 +50,7 @@ pnpm tauri dev             # roda o cliente em modo desenvolvimento
 pnpm tauri build           # gera instalador (.deb / .rpm / AppImage no Linux, .msi no Windows)
 ```
 
-Para gerar os ícones a partir do branding: `python3 scripts/generate-icons.py`.
+Para gerar os ícones do app/bandeja e a versão otimizada `ui/logo.png` a partir de `assets/logo.png`: `python3 scripts/generate-icons.py`.
 
 No Linux, para empacotar `.deb` é necessário ter as bibliotecas de desenvolvimento do WebKit/GTK e do appindicator (`libayatana-appindicator3-dev` ou `libappindicator-gtk3-devel`); o pacote instalado declara `pkexec | policykit-1` como dependência.
 

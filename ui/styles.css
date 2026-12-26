@@ -60,6 +60,11 @@ body {
   color: var(--lime);
 }
 
+.titlebar .brand-mini svg {
+  width: 17px;
+  height: 17px;
+}
+
 .window-actions {
   display: flex;
   gap: 4px;
@@ -104,36 +109,17 @@ body {
   padding-top: 4px;
 }
 
-.logo {
-  width: 62px;
-  height: 62px;
-  margin: 0 auto 10px;
-  display: grid;
-  place-items: center;
-  border-radius: 20px;
-  background: linear-gradient(145deg, var(--forest), var(--emerald));
-  box-shadow: 0 0 36px rgba(27, 142, 74, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.18);
-  transition: box-shadow 0.3s ease, transform 0.3s ease;
+.brand-logo {
+  width: min(290px, 82%);
+  height: auto;
+  display: block;
+  margin: 0 auto 8px;
+  transition: filter 0.3s ease, transform 0.3s ease;
 }
 
-.logo.connected {
-  box-shadow: 0 0 46px rgba(140, 198, 63, 0.55), inset 0 1px 1px rgba(255, 255, 255, 0.25);
-  transform: scale(1.03);
-}
-
-.logo svg {
-  width: 38px;
-  height: 38px;
-}
-
-.header h1 {
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.header h1 span {
-  color: var(--lime);
+.brand-logo.connected {
+  filter: drop-shadow(0 0 18px rgba(140, 198, 63, 0.45));
+  transform: scale(1.02);
 }
 
 .header p {
