@@ -343,10 +343,14 @@ body {
   margin-top: 2px;
 }
 
-.fim .fim-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.fim.fim-criar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.fim.fim-criar .campo-label {
+  margin-bottom: 0;
 }
 
 button,
@@ -734,6 +738,18 @@ dl.info dd code {
   text-align: center;
 }
 
+.fim .fim-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.fim .fim-actions .contorno {
+  padding: 0 11px;
+  font-size: 12px;
+}
+
 .confirmar-saida {
   display: flex;
   align-items: center;
@@ -744,16 +760,34 @@ dl.info dd code {
   border-radius: 8px;
   background: #1c0f0e;
   font-size: 12px;
+  flex: none;
 }
 
 .confirmar-saida span {
-  margin-right: auto;
+  flex: 1;
+  line-height: 1.4;
   color: #f4c4bc;
+}
+
+.confirmar-saida strong {
+  color: #ffb3b3;
+}
+
+.confirmar-acoes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 
 .confirmar-saida button {
   font-size: 12px;
   white-space: nowrap;
+}
+
+.confirmar-saida .contorno {
+  height: 30px;
+  padding: 0 11px;
 }
 
 /* Toast & notifications */

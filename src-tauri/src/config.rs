@@ -116,18 +116,32 @@ pub fn parse_invite(input: &str) -> Result<InviteData, String> {
     })
 }
 
-pub fn validate_network_fields(name: &str, secret: &str) -> Result<(), String> {
-    if name.trim().is_empty() {
+/// Valida e normaliza um nome de rede informado pelo usuário.
+pub fn validate_network_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
         return Err("Informe o nome da rede.".to_string());
     }
+    if name.len() > 64 {
+        return Err("Nome da rede muito longo (máximo de 64 caracteres).".to_string());
+    }
+    // Aspas e quebras de linha quebram o TOML; '?' quebra o formato do convite larp://join/...?s=...
+    if name.contains(['\n', '\r', '"', '?']) {
+        return Err("O nome da rede não pode conter quebras de linha, aspas ou '?'.".to_string());
+    }
+    Ok(name.to_string())
+}
+
+pub fn validate_network_fields(name: &str, secret: &str) -> Result<(), String> {
+    validate_network_name(name)?;
     if secret.trim().is_empty() {
         return Err("Informe a senha da rede.".to_string());
     }
-    if name.len() > 64 || secret.len() > 128 {
-        return Err("Nome ou senha muito longos.".to_string());
+    if secret.len() > 128 {
+        return Err("Senha muito longa.".to_string());
     }
-    if name.contains(['\n', '\r', '"']) || secret.contains(['\n', '\r', '"']) {
-        return Err("Nome e senha não podem conter quebras de linha ou aspas.".to_string());
+    if secret.contains(['\n', '\r', '"']) {
+        return Err("A senha não pode conter quebras de linha ou aspas.".to_string());
     }
     Ok(())
 }
@@ -243,5 +257,15 @@ mod tests {
         let parsed = parse_invite("minha-reda:senha123").unwrap();
         assert_eq!(parsed.name, "minha-reda");
         assert_eq!(parsed.secret, "senha123");
+    }
+
+    #[test]
+    fn validates_custom_network_name() {
+        assert_eq!(validate_network_name("  Sala do Sabado  ").unwrap(), "Sala do Sabado");
+        assert!(validate_network_name("   ").is_err());
+        assert!(validate_network_name("a".repeat(65).as_str()).is_err());
+        assert!(validate_network_name("rede?com?s=1").is_err());
+        assert!(validate_network_name("rede\"com\"aspas").is_err());
+        assert!(validate_network_name("com\nquebra").is_err());
     }
 }

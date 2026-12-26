@@ -3,7 +3,7 @@ mod easytier;
 
 use config::{
     build_invite, effective_public_nodes, generate_network, load_store, parse_invite, save_store,
-    store_path, validate_network_fields, InviteData, Network, Store,
+    store_path, validate_network_fields, validate_network_name, InviteData, Network, Store,
 };
 use easytier::{fetch_status, read_log_tail, start_core, stop_core, write_config, PeerInfo};
 use serde::Serialize;
@@ -252,15 +252,22 @@ fn list_networks(shared: State<'_, AppState>) -> Vec<Network> {
 }
 
 #[tauri::command]
-fn create_network(app: AppHandle, shared: State<'_, AppState>) -> Network {
-    let net = generate_network();
+fn create_network(
+    app: AppHandle,
+    shared: State<'_, AppState>,
+    name: Option<String>,
+) -> Result<Network, String> {
+    let mut net = generate_network();
+    if let Some(name) = name.filter(|n| !n.trim().is_empty()) {
+        net.name = validate_network_name(&name)?;
+    }
     {
         let mut core = shared.0.lock();
         core.store.networks.insert(0, net.clone());
         persist(&core);
     }
     emit_state(&app, &shared.0);
-    net
+    Ok(net)
 }
 
 #[tauri::command]

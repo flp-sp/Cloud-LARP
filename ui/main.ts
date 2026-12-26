@@ -58,9 +58,11 @@ const state = {
   inviteExpanded: false,
   joinName: '' as string,
   joinSecret: '' as string,
+  createName: '' as string,
   detailNetworkId: null as string | null,
   menuNetworkId: null as string | null,
   confirmLeave: false,
+  confirmRemoveId: null as string | null,
   nodeDraft: '' as string,
   nodeDraftInitialized: false,
   toast: null as { text: string; error: boolean } | null,
@@ -109,6 +111,7 @@ async function refresh(): Promise<void> {
       detail: state.detailNetworkId,
       menu: state.menuNetworkId,
       confirmLeave: state.confirmLeave,
+      confirmRemove: state.confirmRemoveId,
       invite: state.invite?.id ?? null,
       inviteError: state.inviteError,
       inviteExpanded: state.inviteExpanded,
@@ -280,9 +283,14 @@ function renderJoinPanel(): string {
         </details>
         ${state.invite ? renderInviteBlock(state.invite) : ''}
       </div>
-      <div class="fim">
-        <span>Não tem convite?</span>
-        <button type="button" class="contorno" data-action="create-network">Criar rede</button>
+      <div class="fim fim-criar">
+        <label class="campo-label" for="create-name">Não tem convite? Crie uma rede (nome opcional)</label>
+        <div class="campo">
+          <input id="create-name" type="text" aria-label="Nome da rede (opcional)"
+            placeholder="Ex.: sala-do-sabado (ou deixe vazio)" autocomplete="off" maxlength="64"
+            value="${esc(state.createName)}" />
+          <button type="button" class="cheio" data-action="create-network">Criar rede</button>
+        </div>
       </div>
     </section>`;
 }
@@ -297,8 +305,25 @@ function menuForNetwork(net: Network, active: boolean): string {
       <button type="button" role="menuitem" data-action="auto-connect" data-id="${esc(net.id)}">
         ${net.auto_connect ? 'Desativar auto-conectar ★' : 'Auto-conectar ☆'}
       </button>
-      <button type="button" role="menuitem" class="danger" data-action="remove" data-id="${esc(net.id)}">Remover rede</button>
+      <button type="button" role="menuitem" class="danger" data-action="ask-remove" data-id="${esc(net.id)}">Apagar rede</button>
     </div>`;
+}
+
+function renderRemoveConfirm(net: Network): string {
+  return `
+    <div class="confirmar-saida" role="alertdialog" aria-label="Confirmar remoção da rede">
+      <span>Apagar <strong>${esc(net.name)}</strong>? A rede será removida deste computador e você será desconectado.</span>
+      <div class="confirmar-acoes">
+        <button type="button" data-action="cancel-remove">Cancelar</button>
+        <button type="button" class="contorno perigo" data-action="confirm-remove" data-id="${esc(net.id)}">Apagar</button>
+      </div>
+    </div>`;
+}
+
+function pendingRemoveNetwork(): Network | undefined {
+  return state.confirmRemoveId
+    ? state.networks.find((n) => n.id === state.confirmRemoveId)
+    : undefined;
 }
 
 function renderNetworksPanel(): string {
@@ -313,6 +338,7 @@ function renderNetworksPanel(): string {
     return renderNetworkDetailPanel();
   }
 
+  const pendingRemove = pendingRemoveNetwork();
   const items = state.networks.length
     ? state.networks.map((net) => {
         const active = state.view?.active_network?.id === net.id;
@@ -339,6 +365,7 @@ function renderNetworksPanel(): string {
         <span>${state.networks.length} ${state.networks.length === 1 ? 'rede salva' : 'redes salvas'}</span>
         <button type="button" class="contorno" data-action="add-network">Adicionar rede</button>
       </div>
+      ${pendingRemove ? renderRemoveConfirm(pendingRemove) : ''}
     </section>`;
 }
 
@@ -364,22 +391,31 @@ function renderNetworkDetailPanel(): string {
       ${peers.length ? peers.map(peerRow).join('') : '<div class="empty">Nenhum outro computador conectado nesta rede ainda.</div>'}`
     : `<div class="empty">Conecte-se a esta rede para ver quem está online.<br>Não há dados de conexão ativos no momento.</div>`;
 
+  const pendingRemove = pendingRemoveNetwork();
   const footer = active
     ? `
       <div class="fim">
         <span>Conectado a esta rede</span>
-        <button type="button" class="contorno perigo" data-action="ask-leave">Sair da rede</button>
+        <div class="fim-actions">
+          <button type="button" class="contorno perigo" data-action="ask-leave">Sair da rede</button>
+          <button type="button" class="contorno perigo" data-action="ask-remove" data-id="${esc(net.id)}">Apagar rede</button>
+        </div>
       </div>
       ${state.confirmLeave ? `
         <div class="confirmar-saida" role="alertdialog" aria-label="Confirmar saída da rede">
           <span>Sair desta rede?</span>
-          <button type="button" data-action="cancel-leave">Cancelar</button>
-          <button type="button" class="contorno perigo" data-action="confirm-leave">Confirmar</button>
+          <div class="confirmar-acoes">
+            <button type="button" data-action="cancel-leave">Cancelar</button>
+            <button type="button" class="contorno perigo" data-action="confirm-leave">Confirmar</button>
+          </div>
         </div>` : ''}`
     : `
       <div class="fim">
         <span>${state.view?.status === 'connecting' && state.view.active_network?.id === net.id ? 'Conectando...' : 'Desconectada'}</span>
-        <button type="button" class="contorno" data-action="connect" data-id="${esc(net.id)}">Conectar</button>
+        <div class="fim-actions">
+          <button type="button" class="contorno" data-action="connect" data-id="${esc(net.id)}">Conectar</button>
+          <button type="button" class="contorno perigo" data-action="ask-remove" data-id="${esc(net.id)}">Apagar rede</button>
+        </div>
       </div>`;
 
   return `
@@ -393,6 +429,7 @@ function renderNetworkDetailPanel(): string {
         ${body}
       </div>
       ${footer}
+      ${pendingRemove ? renderRemoveConfirm(pendingRemove) : ''}
     </section>`;
 }
 
@@ -583,6 +620,7 @@ function bindEvents(): void {
       state.tab = btn.dataset.tab as Tab;
       state.menuNetworkId = null;
       state.confirmLeave = false;
+      state.confirmRemoveId = null;
       lastSnapshot = '';
       render();
     });
@@ -592,7 +630,10 @@ function bindEvents(): void {
     btn.addEventListener('click', () => void handleAction(btn.dataset.action!, btn.dataset.id, btn.dataset.ip));
   });
 
-  const bindInput = (id: string, key: 'inviteCode' | 'joinName' | 'joinSecret' | 'nodeDraft') => {
+  const bindInput = (
+    id: string,
+    key: 'inviteCode' | 'joinName' | 'joinSecret' | 'createName' | 'nodeDraft',
+  ) => {
     const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
     el?.addEventListener('input', () => {
       state[key] = el.value;
@@ -615,6 +656,7 @@ function bindEvents(): void {
   bindInput('invite-code', 'inviteCode');
   bindInput('join-name', 'joinName');
   bindInput('join-secret', 'joinSecret');
+  bindInput('create-name', 'createName');
   bindInput('nodes-input', 'nodeDraft');
 
   const inviteInput = document.getElementById('invite-code') as HTMLInputElement | null;
@@ -682,12 +724,18 @@ async function handleAction(action: string, id?: string, ip?: string): Promise<v
       return;
     }
     case 'create-network': {
-      const net = await invoke<Network>('create_network');
-      state.invite = net;
-      state.inviteCode = '';
-      state.inviteError = null;
-      await refresh();
-      showToast('Rede criada! Compartilhe o convite com o outro computador.');
+      try {
+        const net = await invoke<Network>('create_network', { name: state.createName.trim() });
+        state.createName = '';
+        state.invite = net;
+        state.inviteCode = '';
+        state.inviteError = null;
+        lastSnapshot = '';
+        await refresh();
+        showToast('Rede criada! Compartilhe o convite com o outro computador.');
+      } catch (e) {
+        showToast(String(e), true);
+      }
       return;
     }
     case 'join-network': {
@@ -721,6 +769,7 @@ async function handleAction(action: string, id?: string, ip?: string): Promise<v
       state.detailNetworkId = id ?? null;
       state.menuNetworkId = null;
       state.confirmLeave = false;
+      state.confirmRemoveId = null;
       lastSnapshot = '';
       render();
       return;
@@ -728,6 +777,7 @@ async function handleAction(action: string, id?: string, ip?: string): Promise<v
     case 'back-networks': {
       state.detailNetworkId = null;
       state.confirmLeave = false;
+      state.confirmRemoveId = null;
       lastSnapshot = '';
       render();
       return;
@@ -735,11 +785,13 @@ async function handleAction(action: string, id?: string, ip?: string): Promise<v
     case 'toggle-menu':
       state.menuNetworkId = state.menuNetworkId === id ? null : (id ?? null);
       state.confirmLeave = false;
+      state.confirmRemoveId = null;
       lastSnapshot = '';
       render();
       return;
     case 'ask-leave':
       state.confirmLeave = true;
+      state.confirmRemoveId = null;
       lastSnapshot = '';
       render();
       return;
@@ -812,17 +864,35 @@ async function handleAction(action: string, id?: string, ip?: string): Promise<v
       }
       return;
     }
-    case 'remove':
+    case 'ask-remove':
       state.menuNetworkId = null;
-      if (id) {
-        const remaining = await invoke<Network[]>('remove_network', { id });
-        state.networks = remaining;
-        if (state.invite?.id === id) state.invite = null;
-        if (state.detailNetworkId === id) state.detailNetworkId = null;
-        await refresh();
-        showToast('Rede removida.');
+      state.confirmLeave = false;
+      state.confirmRemoveId = id ?? null;
+      lastSnapshot = '';
+      render();
+      return;
+    case 'cancel-remove':
+      state.confirmRemoveId = null;
+      lastSnapshot = '';
+      render();
+      return;
+    case 'confirm-remove': {
+      const target = id ?? state.confirmRemoveId;
+      state.confirmRemoveId = null;
+      if (target) {
+        try {
+          const remaining = await invoke<Network[]>('remove_network', { id: target });
+          state.networks = remaining;
+          if (state.invite?.id === target) state.invite = null;
+          if (state.detailNetworkId === target) state.detailNetworkId = null;
+          await refresh();
+          showToast('Rede apagada.');
+        } catch (e) {
+          showToast(String(e), true);
+        }
       }
       return;
+    }
     case 'save-nodes': {
       const nodes = state.nodeDraft.split('\n').map((s) => s.trim()).filter(Boolean);
       try {
@@ -838,9 +908,10 @@ async function handleAction(action: string, id?: string, ip?: string): Promise<v
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && (state.menuNetworkId || state.confirmLeave)) {
+  if (e.key === 'Escape' && (state.menuNetworkId || state.confirmLeave || state.confirmRemoveId)) {
     state.menuNetworkId = null;
     state.confirmLeave = false;
+    state.confirmRemoveId = null;
     lastSnapshot = '';
     render();
   }

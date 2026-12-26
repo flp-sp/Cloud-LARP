@@ -16,3 +16,6 @@ src-tauri/resources/easytier/
 # IDE
 .vscode/
 .idea/
+
+# Protótipos locais
+cloud-larp-abas.html
