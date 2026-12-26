@@ -8,9 +8,9 @@ use config::{
 use easytier::{fetch_status, read_log_tail, start_core, stop_core, write_config, PeerInfo};
 use serde::Serialize;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -40,7 +40,31 @@ struct CoreState {
     started_at: Option<Instant>,
 }
 
-struct AppState(Arc<Mutex<CoreState>>);
+/// `core` protege apenas dados em memória (nunca é mantido durante processos externos).
+/// `ops` serializa iniciar/encerrar o motor sem bloquear as consultas da UI.
+struct SharedState {
+    core: Mutex<CoreState>,
+    ops: Mutex<()>,
+}
+
+impl SharedState {
+    fn new(core: CoreState) -> Arc<Self> {
+        Arc::new(Self {
+            core: Mutex::new(core),
+            ops: Mutex::new(()),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, CoreState> {
+        self.core.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn op_guard(&self) -> MutexGuard<'_, ()> {
+        self.ops.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+struct AppState(Arc<SharedState>);
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -48,9 +72,9 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("Falha ao localizar pasta de dados: {e}"))
 }
 
-fn view(state: &CoreState, app_data_dir: &PathBuf) -> AppStateView {
+fn view(state: &CoreState) -> AppStateView {
     let (binaries_ready, binary_path) = easytier::binary_status();
-    let log_path = app_data_dir.join("easytier.log");
+    let log_path = state.app_data_dir.join("easytier.log");
     AppStateView {
         status: state.status.clone(),
         active_network: state.active.clone(),
@@ -60,8 +84,12 @@ fn view(state: &CoreState, app_data_dir: &PathBuf) -> AppStateView {
         error: state.error.clone(),
         binaries_ready,
         binary_path,
-        public_nodes: effective_public_nodes(app_data_dir, &state.store),
+        public_nodes: effective_public_nodes(&state.app_data_dir, &state.store),
     }
+}
+
+fn build_view(shared: &SharedState) -> AppStateView {
+    view(&shared.lock())
 }
 
 fn persist(state: &CoreState) {
@@ -94,93 +122,144 @@ fn set_tray_icon(app: &AppHandle, status: &str) {
     }
 }
 
-fn emit_state(app: &AppHandle, state: &CoreState) {
-    let snapshot = view(state, &state.app_data_dir);
+/// Emite o estado já calculado, sem manter o mutex do core durante IPC/tray.
+fn emit_snapshot(app: &AppHandle, snapshot: AppStateView) {
+    let status = snapshot.status.clone();
     let _ = app.emit("larp://state", snapshot);
-    set_tray_icon(app, &state.status);
+    set_tray_icon(app, &status);
 }
 
-fn start_network(app: &AppHandle, guard: &mut CoreState, network: Network) -> Result<(), String> {
-    let nodes = effective_public_nodes(&guard.app_data_dir, &guard.store);
-    let config_path = write_config(&guard.app_data_dir, &network, &nodes)?;
-    let log_path = guard.app_data_dir.join("easytier.log");
-    let pid_path = guard.app_data_dir.join("easytier.pid");
+fn emit_state(app: &AppHandle, shared: &SharedState) {
+    emit_snapshot(app, build_view(shared));
+}
+
+fn friendly_error(err: &str, app_data_dir: &Path) -> String {
+    let log = read_log_tail(&app_data_dir.join("easytier.log"), 40)
+        .join("\n")
+        .to_lowercase();
+    if ["polkit", "not authorized", "request dismissed", "authentication", "não autorizado"]
+        .iter()
+        .any(|needle| log.contains(needle))
+    {
+        return "Autorização de administrador negada ou cancelada. Confirme o prompt do sistema (pkexec/UAC) para iniciar a rede."
+            .to_string();
+    }
+    if err.contains("Connection refused") || err.contains("os error 111") {
+        return format!(
+            "O motor EasyTier não iniciou. Se apareceu uma solicitação de administrador, confirme-a. ({err})"
+        );
+    }
+    err.to_string()
+}
+
+fn start_network(app: &AppHandle, shared: &SharedState, network: Network) -> Result<(), String> {
+    let (app_data_dir, nodes) = {
+        let core = shared.lock();
+        (
+            core.app_data_dir.clone(),
+            effective_public_nodes(&core.app_data_dir, &core.store),
+        )
+    };
+    let config_path = write_config(&app_data_dir, &network, &nodes)?;
+    let log_path = app_data_dir.join("easytier.log");
+    let pid_path = app_data_dir.join("easytier.pid");
+    // Elevação (pkexec/UAC) ocorre sem segurar o mutex de estado.
     start_core(&config_path, &log_path, &pid_path)?;
 
-    guard.active = Some(network);
-    guard.status = "connecting".to_string();
-    guard.virtual_ip = None;
-    guard.peers.clear();
-    guard.error = None;
-    guard.started_at = Some(Instant::now());
-    guard.store.active_id = guard.active.as_ref().map(|n| n.id.clone());
-    persist(guard);
-    emit_state(app, guard);
+    {
+        let mut core = shared.lock();
+        core.active = Some(network);
+        core.status = "connecting".to_string();
+        core.virtual_ip = None;
+        core.peers.clear();
+        core.error = None;
+        core.started_at = Some(Instant::now());
+        core.store.active_id = core.active.as_ref().map(|n| n.id.clone());
+        persist(&core);
+    }
+    emit_state(app, shared);
     Ok(())
 }
 
-fn stop_network(app: &AppHandle, guard: &mut CoreState) {
-    let pid_path = guard.app_data_dir.join("easytier.pid");
+fn stop_network(app: &AppHandle, shared: &SharedState) {
+    let pid_path = {
+        let mut core = shared.lock();
+        core.status = "disconnected".to_string();
+        core.active = None;
+        core.virtual_ip = None;
+        core.peers.clear();
+        core.error = None;
+        core.started_at = None;
+        core.store.active_id = None;
+        persist(&core);
+        core.app_data_dir.join("easytier.pid")
+    };
+    emit_state(app, shared);
+    // Encerrar o processo pode exigir pkexec; nunca bloquear a UI por isso.
     let _ = stop_core(&pid_path);
-    guard.status = "disconnected".to_string();
-    guard.active = None;
-    guard.virtual_ip = None;
-    guard.peers.clear();
-    guard.error = None;
-    guard.started_at = None;
-    guard.store.active_id = None;
-    persist(guard);
-    emit_state(app, guard);
 }
 
-fn spawn_poller(app: AppHandle, state: Arc<Mutex<CoreState>>) {
+fn spawn_poller(app: AppHandle, shared: Arc<SharedState>) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(2));
-        let mut guard = state.lock().unwrap();
-        if guard.status == "connecting" || guard.status == "connected" {
-            let (node, peers, err) = fetch_status();
-            if let Some(node) = node {
-                let ip = node.ipv4.split('/').next().unwrap_or(&node.ipv4).to_string();
-                if !ip.is_empty() {
-                    guard.virtual_ip = Some(ip);
-                    guard.status = "connected".to_string();
-                    guard.error = None;
-                }
-            }
-            guard.peers = peers;
-            if let Some(e) = err {
-                let grace = guard
-                    .started_at
-                    .map(|t| t.elapsed() < Duration::from_secs(6))
-                    .unwrap_or(false);
-                if !grace && guard.virtual_ip.is_none() {
-                    guard.status = "error".to_string();
-                    guard.error = Some(e);
-                }
-            }
-            emit_state(&app, &guard);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        // Se outra operação estiver usando o estado, pula este ciclo.
+        let status = match shared.core.try_lock() {
+            Ok(core) => core.status.clone(),
+            Err(_) => continue,
+        };
+        if status != "connecting" && status != "connected" {
+            continue;
         }
+        // Consulta ao easytier-cli FORA de qualquer mutex: um RPC lento não trava a UI.
+        let (node, peers, err) = fetch_status();
+        let mut core = shared.lock();
+        if core.status != "connecting" && core.status != "connected" {
+            continue;
+        }
+        if let Some(node) = node {
+            let ip = node.ipv4.split('/').next().unwrap_or(&node.ipv4).to_string();
+            if !ip.is_empty() {
+                core.virtual_ip = Some(ip);
+                core.status = "connected".to_string();
+                core.error = None;
+            }
+        }
+        core.peers = peers;
+        if let Some(e) = err {
+            let grace = core
+                .started_at
+                .map(|t| t.elapsed() < std::time::Duration::from_secs(6))
+                .unwrap_or(false);
+            if !grace && core.virtual_ip.is_none() {
+                core.status = "error".to_string();
+                core.error = Some(friendly_error(&e, &core.app_data_dir));
+            }
+        }
+        let snapshot = view(&core);
+        drop(core);
+        emit_snapshot(&app, snapshot);
     });
 }
 
 #[tauri::command]
 fn get_state(shared: State<'_, AppState>) -> AppStateView {
-    let guard = shared.0.lock().unwrap();
-    view(&guard, &guard.app_data_dir)
+    build_view(&shared.0)
 }
 
 #[tauri::command]
 fn list_networks(shared: State<'_, AppState>) -> Vec<Network> {
-    shared.0.lock().unwrap().store.networks.clone()
+    shared.0.lock().store.networks.clone()
 }
 
 #[tauri::command]
 fn create_network(app: AppHandle, shared: State<'_, AppState>) -> Network {
-    let mut guard = shared.0.lock().unwrap();
     let net = generate_network();
-    guard.store.networks.insert(0, net.clone());
-    persist(&guard);
-    emit_state(&app, &guard);
+    {
+        let mut core = shared.0.lock();
+        core.store.networks.insert(0, net.clone());
+        persist(&core);
+    }
+    emit_state(&app, &shared.0);
     net
 }
 
@@ -192,25 +271,28 @@ fn join_network(
     secret: String,
 ) -> Result<Network, String> {
     validate_network_fields(&name, &secret)?;
-    let mut guard = shared.0.lock().unwrap();
-    if let Some(existing) = guard
-        .store
-        .networks
-        .iter()
-        .find(|n| n.name == name.trim() && n.secret == secret.trim())
-    {
-        return Ok(existing.clone());
-    }
-    let net = Network {
-        id: generate_network().id,
-        name: name.trim().to_string(),
-        secret: secret.trim().to_string(),
-        created_at: config::now_secs(),
-        auto_connect: false,
+    let net = {
+        let mut core = shared.0.lock();
+        if let Some(existing) = core
+            .store
+            .networks
+            .iter()
+            .find(|n| n.name == name.trim() && n.secret == secret.trim())
+        {
+            return Ok(existing.clone());
+        }
+        let net = Network {
+            id: generate_network().id,
+            name: name.trim().to_string(),
+            secret: secret.trim().to_string(),
+            created_at: config::now_secs(),
+            auto_connect: false,
+        };
+        core.store.networks.insert(0, net.clone());
+        persist(&core);
+        net
     };
-    guard.store.networks.insert(0, net.clone());
-    persist(&guard);
-    emit_state(&app, &guard);
+    emit_state(&app, &shared.0);
     Ok(net)
 }
 
@@ -221,8 +303,8 @@ fn parse_invite_code(code: String) -> Result<InviteData, String> {
 
 #[tauri::command]
 fn get_invite_code(shared: State<'_, AppState>, id: String) -> Result<String, String> {
-    let guard = shared.0.lock().unwrap();
-    let net = guard
+    let core = shared.0.lock();
+    let net = core
         .store
         .networks
         .iter()
@@ -237,39 +319,51 @@ fn connect_network(
     shared: State<'_, AppState>,
     id: String,
 ) -> Result<AppStateView, String> {
-    let mut guard = shared.0.lock().unwrap();
-    if guard.status != "disconnected" && guard.status != "error" {
-        stop_network(&app, &mut guard);
+    let _op = shared.0.op_guard();
+    {
+        let core = shared.0.lock();
+        if core.status != "disconnected" && core.status != "error" {
+            drop(core);
+            stop_network(&app, &shared.0);
+        }
     }
-    let net = guard
+    let net = shared
+        .0
+        .lock()
         .store
         .networks
         .iter()
         .find(|n| n.id == id)
         .cloned()
         .ok_or_else(|| "Rede não encontrada.".to_string())?;
-    start_network(&app, &mut guard, net)?;
-    Ok(view(&guard, &guard.app_data_dir))
+    start_network(&app, &shared.0, net)?;
+    Ok(build_view(&shared.0))
 }
 
 #[tauri::command]
 fn disconnect(app: AppHandle, shared: State<'_, AppState>) -> AppStateView {
-    let mut guard = shared.0.lock().unwrap();
-    stop_network(&app, &mut guard);
-    view(&guard, &guard.app_data_dir)
+    let _op = shared.0.op_guard();
+    stop_network(&app, &shared.0);
+    build_view(&shared.0)
 }
 
 #[tauri::command]
 fn remove_network(app: AppHandle, shared: State<'_, AppState>, id: String) -> Vec<Network> {
-    let mut guard = shared.0.lock().unwrap();
-    if guard.active.as_ref().map(|n| n.id.as_str()) == Some(id.as_str()) {
-        stop_network(&app, &mut guard);
+    let _op = shared.0.op_guard();
+    let is_active = shared.0.lock().active.as_ref().map(|n| n.id.as_str()) == Some(id.as_str());
+    if is_active {
+        stop_network(&app, &shared.0);
     }
-    guard.store.networks.retain(|n| n.id != id);
-    let path = guard.app_data_dir.join("instances").join(format!("{id}.toml"));
-    let _ = fs::remove_file(path);
-    persist(&guard);
-    guard.store.networks.clone()
+    let networks = {
+        let mut core = shared.0.lock();
+        core.store.networks.retain(|n| n.id != id);
+        let path = core.app_data_dir.join("instances").join(format!("{id}.toml"));
+        let _ = fs::remove_file(path);
+        persist(&core);
+        core.store.networks.clone()
+    };
+    emit_state(&app, &shared.0);
+    networks
 }
 
 #[tauri::command]
@@ -279,21 +373,24 @@ fn set_auto_connect(
     id: String,
     enabled: bool,
 ) -> Vec<Network> {
-    let mut guard = shared.0.lock().unwrap();
-    for net in &mut guard.store.networks {
-        if net.id == id {
-            net.auto_connect = enabled;
+    let networks = {
+        let mut core = shared.0.lock();
+        for net in &mut core.store.networks {
+            if net.id == id {
+                net.auto_connect = enabled;
+            }
         }
-    }
-    persist(&guard);
-    emit_state(&app, &guard);
-    guard.store.networks.clone()
+        persist(&core);
+        core.store.networks.clone()
+    };
+    emit_state(&app, &shared.0);
+    networks
 }
 
 #[tauri::command]
 fn get_public_nodes(shared: State<'_, AppState>) -> Vec<String> {
-    let guard = shared.0.lock().unwrap();
-    effective_public_nodes(&guard.app_data_dir, &guard.store)
+    let core = shared.0.lock();
+    effective_public_nodes(&core.app_data_dir, &core.store)
 }
 
 #[tauri::command]
@@ -312,10 +409,12 @@ fn set_public_nodes(
             return Err(format!("URI de nó inválida: {uri}"));
         }
     }
-    let mut guard = shared.0.lock().unwrap();
-    guard.store.public_nodes = Some(cleaned.clone());
-    persist(&guard);
-    emit_state(&app, &guard);
+    {
+        let mut core = shared.0.lock();
+        core.store.public_nodes = Some(cleaned.clone());
+        persist(&core);
+    }
+    emit_state(&app, &shared.0);
     Ok(cleaned)
 }
 
@@ -342,21 +441,25 @@ fn build_tray(app: &AppHandle) -> Result<(), String> {
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "show" => show_main_window(app),
             "toggle" => {
-                let state = app.state::<AppState>();
-                let mut guard = state.0.lock().unwrap();
-                if guard.status == "connected" || guard.status == "connecting" {
-                    stop_network(app, &mut guard);
+                let shared = app.state::<AppState>().0.clone();
+                let _op = shared.op_guard();
+                let status = shared.lock().status.clone();
+                if status == "connected" || status == "connecting" {
+                    stop_network(app, &shared);
                 } else {
-                    let choice = guard.active.clone().or_else(|| {
-                        guard
-                            .store
-                            .active_id
-                            .as_ref()
-                            .and_then(|id| guard.store.networks.iter().find(|n| &n.id == id))
-                            .cloned()
-                    }).or_else(|| guard.store.networks.first().cloned());
+                    let choice = {
+                        let core = shared.lock();
+                        core.active.clone().or_else(|| {
+                            core.store
+                                .active_id
+                                .as_ref()
+                                .and_then(|id| core.store.networks.iter().find(|n| &n.id == id))
+                                .cloned()
+                        })
+                        .or_else(|| core.store.networks.first().cloned())
+                    };
                     if let Some(net) = choice {
-                        let _ = start_network(app, &mut guard, net);
+                        let _ = start_network(app, &shared, net);
                     } else {
                         show_main_window(app);
                     }
@@ -406,19 +509,18 @@ pub fn run() {
                 error: None,
                 started_at: None,
             };
-            app.manage(AppState(Arc::new(Mutex::new(core))));
+            let shared = SharedState::new(core);
+            app.manage(AppState(shared.clone()));
 
             build_tray(app.handle())?;
             show_main_window(app.handle());
 
             let handle = app.handle().clone();
-            let shared = app.state::<AppState>().0.clone();
             if let Some(net) = auto_network {
-                let mut guard = shared.lock().unwrap();
-                let _ = start_network(&handle, &mut guard, net);
+                let _op = shared.op_guard();
+                let _ = start_network(&handle, &shared, net);
             } else {
-                let guard = shared.lock().unwrap();
-                emit_state(&handle, &guard);
+                emit_state(&handle, &shared);
             }
 
             spawn_poller(handle, shared);

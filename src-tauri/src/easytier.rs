@@ -1,13 +1,15 @@
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::config::Network;
 
 pub const RPC_PORT: u16 = 15888;
 pub const DEFAULT_SUBNET: &str = "10.126.126.0/24";
+const CLI_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PeerInfo {
@@ -190,6 +192,7 @@ unsafe fn libc_getuid() -> u32 {
 
 #[cfg(target_os = "linux")]
 fn spawn_pkexec(core: &Path, args: &[String], log_path: &Path, pid_path: &Path) -> Result<(), String> {
+    let _ = fs::remove_file(pid_path);
     // O shell elevado grava o próprio PID (que vira o do easytier-core via exec)
     // para que possamos encerrar o processo depois com pkexec.
     let mut script = format!("echo $$ > '{}'; exec '{}'", pid_path.display(), core.display());
@@ -289,6 +292,8 @@ fn spawn_elevated_windows(core: &Path, args: &[String], pid_path: &Path) -> Resu
 }
 
 /// Encerra o processo do EasyTier usando o PID salvo.
+/// Nunca bloqueia aguardando autenticação do pkexec/UAC: a elevação é disparada
+/// em segundo plano para que a interface continue responsiva.
 pub fn stop_core(pid_path: &Path) -> Result<(), String> {
     let Ok(raw) = fs::read_to_string(pid_path) else {
         return Ok(());
@@ -301,18 +306,28 @@ pub fn stop_core(pid_path: &Path) -> Result<(), String> {
 
     #[cfg(target_os = "linux")]
     {
-        // Tenta matar diretamente; se o processo estiver como root, usa pkexec.
+        // `kill -<pid>` é interpretado como sinal inválido; o sinal deve vir
+        // explícito (`-TERM`). Primeiro tenta o grupo de processos (spawn_direct),
+        // depois o PID individual (processo iniciado via pkexec).
         let direct = Command::new("kill")
-            .arg(format!("-{pid}"))
+            .args(["-TERM", &format!("-{pid}")])
             .output()
             .map(|o| o.status.success())
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
         if !direct {
+            // Processo elevado: dispara pkexec sem .status() para não travar a UI
+            // enquanto o polkit solicita senha.
             let _ = Command::new("pkexec")
                 .arg("--disable-internal-agent")
-                .arg("kill")
-                .arg(format!("-{pid}"))
-                .status();
+                .args(["kill", "-TERM", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
         }
     }
 
@@ -325,15 +340,33 @@ pub fn stop_core(pid_path: &Path) -> Result<(), String> {
 
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        let _ = Command::new("kill").arg(pid.to_string()).output();
+        let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).output();
     }
     Ok(())
 }
 
 pub fn read_log_tail(log_path: &Path, max_lines: usize) -> Vec<String> {
-    fs::read_to_string(log_path)
-        .unwrap_or_default()
-        .lines()
+    // Limita a leitura aos últimos 64 KiB para não degradar o polling com logs longos.
+    const MAX_BYTES: u64 = 64 * 1024;
+    let Ok(mut file) = File::open(log_path) else {
+        return Vec::new();
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = len.saturating_sub(MAX_BYTES);
+    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
+        return Vec::new();
+    }
+    let mut buf = Vec::new();
+    if file.read_to_end(&mut buf).is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if start > 0 && lines.len() > 1 {
+        lines.remove(0); // descarta o primeiro registro, possivelmente truncado
+    }
+    lines
+        .into_iter()
         .rev()
         .take(max_lines)
         .map(str::to_string)
@@ -371,14 +404,15 @@ pub fn fetch_status() -> (Option<NodeInfo>, Vec<PeerInfo>, Option<String>) {
 }
 
 fn run_cli(cli: &Path, subcommand: &str) -> Result<String, String> {
-    let output = Command::new(cli)
-        .arg("-o")
-        .arg("json")
-        .arg("-p")
-        .arg(format!("127.0.0.1:{RPC_PORT}"))
-        .arg(subcommand)
-        .output()
-        .map_err(|e| format!("Falha ao executar easytier-cli: {e}"))?;
+    let output = command_with_timeout(
+        Command::new(cli)
+            .arg("-o")
+            .arg("json")
+            .arg("-p")
+            .arg(format!("127.0.0.1:{RPC_PORT}"))
+            .arg(subcommand),
+        CLI_TIMEOUT,
+    )?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
@@ -388,6 +422,39 @@ fn run_cli(cli: &Path, subcommand: &str) -> Result<String, String> {
         });
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Executa um comando curto com limite de tempo, matando o processo se travar.
+/// Usado nas consultas ao `easytier-cli` para que um RPC preso nunca congele o app.
+fn command_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<Output, String> {
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Falha ao executar easytier-cli: {e}"))?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| format!("Falha ao aguardar easytier-cli: {e}"))?
+        {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            if let Some(mut pipe) = child.stdout.take() {
+                let _ = pipe.read_to_end(&mut stdout);
+            }
+            if let Some(mut pipe) = child.stderr.take() {
+                let _ = pipe.read_to_end(&mut stderr);
+            }
+            return Ok(Output { status, stdout, stderr });
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Tempo limite ao consultar o motor EasyTier (easytier-cli).".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn parse_node(raw: &str) -> Option<NodeInfo> {
@@ -496,5 +563,56 @@ mod tests {
         assert_eq!(peers.len(), 1);
         assert_eq!(peers[0].hostname, "pc2");
         assert_eq!(peers[0].lat_ms, "3.20");
+    }
+
+    #[test]
+    fn reads_only_tail_of_large_log() {
+        let dir = std::env::temp_dir().join(format!("cloud-larp-test-{}", uuid_like()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.log");
+        let mut content = "x".repeat(80 * 1024);
+        content.push_str("linha-final-1\nlinha-final-2\n");
+        fs::write(&path, content).unwrap();
+        let tail = read_log_tail(&path, 40);
+        assert_eq!(tail.last().map(String::as_str), Some("linha-final-2"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_core_terminates_own_process_group() {
+        use std::os::unix::process::CommandExt;
+        let dir = std::env::temp_dir().join(format!("cloud-larp-stop-{}", uuid_like()));
+        fs::create_dir_all(&dir).unwrap();
+        let pid_path = dir.join("easytier.pid");
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        fs::write(&pid_path, child.id().to_string()).unwrap();
+        stop_core(&pid_path).unwrap();
+        let mut stopped = false;
+        for _ in 0..40 {
+            if child.try_wait().unwrap().is_some() {
+                stopped = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(stopped, "stop_core não encerrou o processo");
+        if !stopped {
+            let _ = child.kill();
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn uuid_like() -> String {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        format!("{nanos}-{}", std::process::id())
     }
 }

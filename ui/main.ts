@@ -247,6 +247,16 @@ function renderStatusPanel(): string {
 }
 
 function render(): void {
+  // O refresh periódico reconstrói a UI; preserva foco e cursor de campos em edição.
+  const focused = document.activeElement;
+  const focusId =
+    focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement
+      ? focused.id || null
+      : null;
+  const selection = focusId
+    ? { start: (focused as HTMLInputElement | HTMLTextAreaElement).selectionStart, end: (focused as HTMLInputElement | HTMLTextAreaElement).selectionEnd }
+    : null;
+
   const view = state.view;
   const meta = statusMeta(view?.status ?? 'disconnected');
   const connected = view?.status === 'connected';
@@ -280,6 +290,7 @@ function render(): void {
           <button class="toggle ${connected ? 'on' : ''}" data-action="toggle-connection"
             ${!activeOrLast || busy ? 'disabled' : ''} title="Conectar / Desconectar"></button>
         </div>
+        ${busy ? '<p class="hint" style="margin-top:10px">Se aparecer uma solicitação de administrador do sistema (pkexec/UAC), confirme-a para iniciar a rede.</p>' : ''}
         ${view?.error ? `<div class="banner" style="margin-top:12px;text-align:left">${esc(view.error)}</div>` : ''}
         ${view && view.public_nodes.length === 0 ? `
           <div class="banner" style="margin-top:12px;text-align:left">
@@ -306,6 +317,16 @@ function render(): void {
     </div>`;
 
   bindEvents();
+
+  if (focusId) {
+    const el = document.getElementById(focusId) as HTMLInputElement | HTMLTextAreaElement | null;
+    if (el) {
+      el.focus();
+      if (selection?.start !== null && selection?.start !== undefined && selection?.end !== null && selection?.end !== undefined) {
+        el.setSelectionRange(selection.start, selection.end);
+      }
+    }
+  }
 }
 
 function bindEvents(): void {
