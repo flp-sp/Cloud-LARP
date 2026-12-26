@@ -3,6 +3,8 @@
 ```text
 larp/
 ├── assets/                     # Banner e branding (Cloud LARP, paleta verde)
+├── licenses/                   # Texto da LGPL-3.0 do motor EasyTier
+├── README.md                   # Uso, build, nós públicos e licenças
 ├── sdd/
 │   ├── constitution.md
 │   ├── steering/               # product.md, tech.md, structure.md

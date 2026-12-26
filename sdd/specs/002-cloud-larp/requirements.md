@@ -12,12 +12,12 @@
 
 ## Critérios de aceite
 
-- [ ] Não existe tela de login, cadastro, conta ou servidor de autenticação.
-- [ ] "Criar rede" gera nome único + senha forte, salva localmente e inicia a conexão; exibe o par para compartilhar.
-- [ ] "Entrar em rede" aceita nome + senha (ou código de convite) e conecta à mesma rede criada em outro computador.
-- [ ] Dois clientes (Win↔Win, Linux↔Linux, Win↔Linux) com o mesmo nome+senha obtêm IPs virtuais distintos e conseguem trocar tráfego ICMP/TCP/UDP e broadcast UDP.
-- [ ] A descoberta funciona entre máquinas atrás de NAT usando os nós públicos da comunidade EasyTier, com fallback para relay quando P2P não é possível.
-- [ ] A aplicação exibe IP virtual, estado e peers com latência/tipo de rota, atualizados automaticamente.
-- [ ] Redes salvas persistem entre reinícios; a senha fica em arquivo local com permissão restrita.
-- [ ] O cliente funciona no Windows e no Linux sem exigir `sudo`/UAC a cada conexão (privilégio resolvido no serviço do motor).
-- [ ] O branding segue `assets/branding.md` (fundo preto, verdes `#0D5C34`, `#1B8E4A`, `#8CC63F`).
+- [x] Não existe tela de login, cadastro, conta ou servidor de autenticação.
+- [x] "Criar rede" gera nome único + senha forte, salva localmente e inicia a conexão; exibe o par para compartilhar.
+- [x] "Entrar em rede" aceita nome + senha (ou código de convite) e conecta à mesma rede criada em outro computador.
+- [ ] Dois clientes (Win↔Win, Linux↔Linux, Win↔Linux) com o mesmo nome+senha obtêm IPs virtuais distintos e conseguem trocar tráfego ICMP/TCP/UDP e broadcast UDP. *(Descoberta, DHCP e handshake validados entre dois nós Linux com `--no-tun`; falta teste elevado com TUN/broadcast e teste com Windows.)*
+- [x] A descoberta funciona entre máquinas atrás de NAT usando os nós públicos da comunidade EasyTier, com fallback para relay quando P2P não é possível. *(Validado entre dois nós sem connectivity direta via nós compartilhados: rotas `p2p` e `relay(2)`.)*
+- [x] A aplicação exibe IP virtual, estado e peers com latência/tipo de rota, atualizados automaticamente.
+- [x] Redes salvas persistem entre reinícios; a senha fica em arquivo local com permissão restrita (`0600` no Linux).
+- [ ] O cliente funciona no Windows e no Linux sem exigir `sudo`/UAC a cada conexão (privilégio resolvido no serviço do motor). *(Implementado via `pkexec` / UAC no spawn do core; validação interativa pendente.)*
+- [x] O branding segue `assets/branding.md` (fundo preto, verdes `#0D5C34`, `#1B8E4A`, `#8CC63F`).

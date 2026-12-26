@@ -10,7 +10,7 @@
 
 ## Padrões
 
-- O `easytier-core` roda como processo privilegiado (Windows Service / systemd no Linux); o app Tauri conversa com ele via `easytier-cli -o json` no RPC local (`127.0.0.1:15888`), evitando pedir `sudo`/UAC a cada conexão
+- O `easytier-core` roda como processo privilegiado (`pkexec` no Linux / elevação UAC no Windows); o app Tauri conversa com ele via `easytier-cli -o json` no RPC local (`127.0.0.1:15888`, whitelist `127.0.0.1,::1`), evitando pedir `sudo`/UAC a cada conexão
 - Configuração de cada rede gerada em TOML pelo app, nunca editada manualmente pelo usuário
 - Nome da rede + senha são a única credencial: "criar rede" gera um par forte e "entrar" usa o mesmo par
 - Sem telemetria, sem login, sem coleta de dados pessoais

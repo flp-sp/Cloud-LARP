@@ -11,7 +11,7 @@ Não há servidor central de contas nem diretório de redes: "criar uma rede" si
 1. **UI (Tauri WebView + TypeScript)** — telas de Conexão, Criar rede, Entrar em rede, redes salvas, detalhes de peers e diagnóstico; bandeja do sistema; estilo Cloud LARP.
 2. **Backend Tauri (Rust)** — comandos IPC, geração de TOML,gestão do processo/serviço `easytier-core`, consulta de status via `easytier-cli -o json`, persistência local de redes e gerenciamento de privilégios.
 3. **Motor (sidecar `easytier-core` + `easytier-cli`)** — responsável pelo túnel cripto, TUN virtual, DHCP, P2P/relay e broadcast.
-4. **Configuração de nós públicos** — lista embutida de múltiplos endpoints da comunidade (e suporte a discovery URL), atualizável sem reconstruir a UI.
+4. **Configuração de nós públicos** — três endpoints compartilhados da comunidade, validados por teste de conexão entre dois nós, editáveis na UI ou por `public_nodes.txt` / `CLOUD_LARP_PUBLIC_NODES` (aceita URIs `tcp/udp/quic/ws/wss` e discovery URLs `http/https/txt/srv`).
 
 ## Fluxo de conexão
 
@@ -27,6 +27,6 @@ Usuário (criar ou entrar)
 ## Considerações de segurança e limitações
 
 - Senha fraca ou nome de rede comum permite colisão em nós públicos; por isso o app gera nome com sufixo aleatório e senha forte por padrão.
-- A arquitetura de privilégio definitiva (Windows Service / systemd + RPC localhost) é instalada junto com o motor; durante o desenvolvimento o backend pode inicializar o core diretamente quando já houver privilégio.
+- Privilégio para criar o TUN é obtido por `pkexec` no Linux e por `Start-Process -Verb RunAs` (fallback do erro Win32 740) no Windows; o RPC local é limitado a `127.0.0.1,::1` via `--rpc-portal-whitelist`.
 - O EasyTier é LGPL-3.0: distribuído como executável separado com aviso de licença e acesso ao código-fonte.
 - O tráfego de descoberta passa por nós de terceiros; o conteúdo da rede é criptografado de ponta a ponta entre os nós.

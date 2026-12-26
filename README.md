@@ -1,0 +1,70 @@
+# Cloud LARP
+
+Rede privada entre computadores para **jogos LAN, compartilhamento de arquivos e acesso remoto**, no estilo Radmin VPN — **sem login, sem cadastro e sem servidor de contas**.
+
+O cliente gera (ou recebe) apenas um par **nome da rede + senha**. Quem usa o mesmo par entra na mesma rede virtual, recebe um IP automático e passa a ver os outros computadores, com tráfego criptografado de ponta a ponta.
+
+- **Motor**: [EasyTier 2.x](https://github.com/EasyTier/EasyTier) (LGPL-3.0) — já inclui DHCP, criptografia, NAT traversal (STUN/hole punching), relay e broadcast/multicast entre peers (essencial para jogos LAN).
+- **Cliente**: Tauri 2 (Rust + TypeScript), janela compacta e ícone na bandeja, paleta verde definida em `assets/branding.md`.
+- **Plataformas**: Windows e Linux (x86_64 / arm64).
+
+## Como usar
+
+1. Abra o Cloud LARP e clique em **Criar rede**: o app gera um nome único e uma senha forte e já conecta.
+2. Clique em **Copiar convite** (`larp://join/<nome>?s=<senha>`) e envie ao outro computador.
+3. No outro computador, cole o convite em **Entrar em uma rede**, clique em **Preencher** e depois em **Salvar e conectar** (ou digite nome e senha manualmente).
+4. Na aba **Status**, veja seu IP virtual, os dispositivos conectados, latência e se o link é P2P ou relay.
+
+Jogos e compartilhamento de arquivos funcionam pelo IP virtual (ex.: `\\10.126.126.x\Compartilhamento` no Windows, `smb://10.126.126.x` no Linux). O tráfego de broadcast/multicast é encaminhado pelo EasyTier entre os peers da mesma rede.
+
+> Na primeira conexão, o sistema solicita permissão de administrador (`pkexec` no Linux, UAC no Windows) para criar o adaptador virtual TUN. Isso acontece no processo do motor, não a cada conexão.
+
+## Nós públicos (descoberta e relay)
+
+O EasyTier não tem um servidor central de contas: para duas máquinas atrás de NAT se encontrarem, elas precisam de pelo menos um **nó compartilhado** para fazer matchmaking e, se necessário, relay. O Cloud LARP já vem com três nós públicos da comunidade configurados por padrão e testados:
+
+```
+tcp://150.158.142.253:11010
+tcp://8.210.149.248:11010
+tcp://96.9.229.212:11010
+```
+
+Você pode trocar ou adicionar nós na aba **Status** (um URI por linha), ou sobrescrever pela variável de ambiente `CLOUD_LARP_PUBLIC_NODES` / pelo arquivo `public_nodes.txt` na pasta de dados do app (`~/.local/share/cloud-larp` no Linux).
+
+O conteúdo da sua rede é criptografado de ponta a ponta: os nós compartilhados apenas encaminham pacotes e não têm a senha da rede. Ainda assim, eles podem observar metadados (nome da rede, IPs e horários). Se preferir, rode seu próprio nó compartilhado em qualquer VPS com:
+
+```sh
+easytier-core          # sem parâmetros; não exige root
+```
+
+e adicione `tcp://<ip-da-vps>:11010` nos nós públicos do cliente. Libere a porta `11010` (TCP/UDP) no firewall.
+
+## Desenvolvimento e build
+
+```sh
+pnpm install
+pnpm easytier:fetch        # baixa easytier-core + easytier-cli v2.7.2 com verificação SHA256
+pnpm check                 # tsc + cargo check
+cargo test --manifest-path src-tauri/Cargo.toml
+pnpm tauri dev             # roda o cliente em modo desenvolvimento
+pnpm tauri build           # gera instalador (.deb / .rpm / AppImage no Linux, .msi no Windows)
+```
+
+Para gerar os ícones a partir do branding: `python3 scripts/generate-icons.py`.
+
+No Linux, para empacotar `.deb` é necessário ter as bibliotecas de desenvolvimento do WebKit/GTK e do appindicator (`libayatana-appindicator3-dev` ou `libappindicator-gtk3-devel`); o pacote instalado declara `pkexec | policykit-1` como dependência.
+
+## Estrutura
+
+```text
+assets/                  # banner e branding
+sdd/                     # constituição, steering e specs (001, 002)
+ui/                      # interface HTML/CSS/TypeScript
+src-tauri/               # backend Rust (config, ciclo de vida do core, tray, IPC)
+scripts/                 # geração de ícones e download dos sidecars EasyTier
+licenses/                # texto da LGPL-3.0 do motor
+```
+
+## Licenças
+
+O código do Cloud LARP é distribuído junto com o binário separado do EasyTier sob **LGPL-3.0**. Veja `THIRD_PARTY_NOTICES.md` e `licenses/LGPL-3.0.txt`.
