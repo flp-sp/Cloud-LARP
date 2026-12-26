@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "larp",
+  "agent": "opencode",
+  "sdd": "Spec Kit",
+  "complexity": "Médio",
+  "language": "pt-BR",
+  "active_mode": "home"
+}
