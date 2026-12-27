@@ -68,11 +68,16 @@ if (sumsAsset) {
 // Extrai com unzip (disponível no Linux/macOS/Windows Git Bash) ou PowerShell
 const { execFileSync } = await import('node:child_process');
 const tmp = path.join(OUT, `_extract_${version}`);
+const { rm } = await import('node:fs/promises');
+await rm(tmp, { recursive: true, force: true });
 await mkdir(tmp, { recursive: true });
 if (process.platform === 'win32') {
+  // Evita Expand-Archive (quebra em alguns runners Windows por causa do overload
+  // de ExtractToDirectory) usando o overload de 2 argumentos do .NET.
+  const psQuote = (value) => `'${value.replace(/'/g, "''")}'`;
   execFileSync('powershell', [
     '-NoProfile', '-Command',
-    `Expand-Archive -Path '${zipPath}' -DestinationPath '${tmp}' -Force`,
+    `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory(${psQuote(zipPath)}, ${psQuote(tmp)})`,
   ], { stdio: 'inherit' });
 } else {
   execFileSync('unzip', ['-oq', zipPath, '-d', tmp], { stdio: 'inherit' });
