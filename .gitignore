@@ -8,6 +8,7 @@ target/
 src-tauri/gen/
 src-mobile-tauri/gen/
 src-tauri/binaries/
+.tauri/
 src-tauri/resources/easytier/
 
 # Local app data / logs

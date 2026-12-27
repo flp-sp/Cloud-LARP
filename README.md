@@ -88,17 +88,19 @@ clarp drop minha-sala
 
 Cliente mobile mínimo (Android 8+, spec 004) para **entrar em uma rede existente** por convite `larp://join/...` ou nome + senha, conectar/desconectar e ver o status (IP virtual e peers). Usa Tauri 2 Mobile, `VpnService` sem root e o EasyTier 2.7.2 embutido como biblioteca Rust; a distribuição é por **APK sideload** (GitHub Releases), sem Play Store.
 
-O app ainda não tem build validado em dispositivo; para compilar localmente são necessários JDK 17, Android SDK (platform 35+), NDK r27 e o alvo Rust `aarch64-linux-android`:
+A validação em dispositivo Android real ainda está pendente; para compilar localmente são necessários JDK 17, Android SDK (platform 35+), NDK r27, `protoc` (prost-build) e o alvo Rust `aarch64-linux-android`:
 
 ```sh
 rustup target add aarch64-linux-android
 export ANDROID_HOME=$HOME/Android
 export NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724
+export PROTOC=/caminho/para/protoc
 pnpm install
-pnpm mobile:build
 pnpm tauri:android:init
 pnpm tauri:android
 ```
+
+O APK release fica em `src-mobile-tauri/gen/android/app/build/outputs/apk/release/`. Para assinar com um keystore próprio, defina `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` e `ANDROID_KEY_ALIAS_PASSWORD`; sem essas variáveis o build usa um keystore de debug em `~/.android/cloud-larp-debug.keystore`, suficiente para sideload de teste. No CI, o workflow usa os secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` e `ANDROID_KEY_ALIAS_PASSWORD` quando presentes.
 
 O frontend mobile fica em `ui-mobile/`, o plugin Kotlin de VPN em `mobile/plugins/vpnservice/` (derivado do EasyTier, LGPL-3.0) e o backend Rust/Tauri em `src-mobile-tauri/`.
 

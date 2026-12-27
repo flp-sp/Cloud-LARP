@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 
 #[cfg(target_os = "android")]
-use easytier::common::config::{ConfigLoader as _, TomlConfigLoader};
+use easytier::common::config::TomlConfigLoader;
 #[cfg(target_os = "android")]
 use easytier::instance::factory::{
     attach_mobile_tun_fd, get_mobile_tun_config as native_mobile_tun_config,
