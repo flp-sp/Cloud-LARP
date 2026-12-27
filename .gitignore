@@ -6,6 +6,7 @@ dist/
 # Rust / Tauri
 target/
 src-tauri/gen/
+src-mobile-tauri/gen/
 src-tauri/binaries/
 src-tauri/resources/easytier/
 

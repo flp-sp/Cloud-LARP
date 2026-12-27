@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <title>Cloud LARP</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main id="app">
+      <header class="top">
+        <img src="/logo.png" alt="Cloud LARP" class="logo" />
+        <p class="tagline">Rede privada entre dispositivos</p>
+      </header>
+
+      <section class="card" id="connect-card">
+        <h2>Entrar em uma rede</h2>
+
+        <label for="invite">Convite</label>
+        <div class="row">
+          <input id="invite" type="text" placeholder="larp://join/nome?s=senha" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <button id="fill-invite" type="button" class="secondary">Preencher</button>
+        </div>
+
+        <label for="name">Nome da rede</label>
+        <input id="name" type="text" placeholder="larp-xxxxxx" autocomplete="off" autocapitalize="off" spellcheck="false" />
+
+        <label for="secret">Senha</label>
+        <input id="secret" type="password" placeholder="Senha da rede" autocomplete="off" autocapitalize="off" spellcheck="false" />
+
+        <div class="actions">
+          <button id="connect" type="button" class="primary">Conectar</button>
+          <button id="disconnect" type="button" class="secondary" hidden>Desconectar</button>
+        </div>
+
+        <p id="message" class="message" hidden></p>
+      </section>
+
+      <section class="card" id="status-card">
+        <div class="status-head">
+          <h2>Status</h2>
+          <span id="status-badge" class="badge disconnected">Desconectado</span>
+        </div>
+        <div class="status-line">
+          <span class="label">IP virtual</span>
+          <span id="virtual-ip" class="value">—</span>
+        </div>
+        <div class="status-line">
+          <span class="label">Seu dispositivo</span>
+          <span id="hostname" class="value">—</span>
+        </div>
+        <h3>Dispositivos conectados</h3>
+        <ul id="peers" class="peers">
+          <li class="empty">Nenhum dispositivo ainda.</li>
+        </ul>
+      </section>
+    </main>
+    <script type="module" src="/main.ts"></script>
+  </body>
+</html>

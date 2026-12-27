@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "default",
+  "description": "Permissões do app Android Cloud LARP",
+  "windows": ["main"],
+  "permissions": ["core:default", "vpnservice:default"]
+}

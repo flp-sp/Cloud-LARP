@@ -1,0 +1,32 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Cloud LARP",
+  "version": "0.1.0",
+  "identifier": "com.cloudlarp.mobile",
+  "build": {
+    "beforeDevCommand": "pnpm mobile:dev",
+    "beforeBuildCommand": "pnpm mobile:build",
+    "devUrl": "http://localhost:1421",
+    "frontendDist": "../ui-mobile/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Cloud LARP",
+        "width": 400,
+        "height": 760
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/icon.png"],
+    "android": {
+      "minSdkVersion": 26
+    }
+  }
+}

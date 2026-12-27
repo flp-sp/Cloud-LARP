@@ -84,6 +84,24 @@ clarp drop minha-sala
 - Nós públicos seguem a mesma configuração do desktop: `CLOUD_LARP_PUBLIC_NODES`, arquivo `public_nodes.txt` no diretório de dados do CLI ou a lista padrão.
 - O pacote gerado no CI (`clarp-linux-<arch>.tar.gz` e `.deb`) inclui o `clarp` e os dois binários do EasyTier.
 
+## App Android (`src-mobile-tauri`)
+
+Cliente mobile mínimo (Android 8+, spec 004) para **entrar em uma rede existente** por convite `larp://join/...` ou nome + senha, conectar/desconectar e ver o status (IP virtual e peers). Usa Tauri 2 Mobile, `VpnService` sem root e o EasyTier 2.7.2 embutido como biblioteca Rust; a distribuição é por **APK sideload** (GitHub Releases), sem Play Store.
+
+O app ainda não tem build validado em dispositivo; para compilar localmente são necessários JDK 17, Android SDK (platform 35+), NDK r27 e o alvo Rust `aarch64-linux-android`:
+
+```sh
+rustup target add aarch64-linux-android
+export ANDROID_HOME=$HOME/Android
+export NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724
+pnpm install
+pnpm mobile:build
+pnpm tauri:android:init
+pnpm tauri:android
+```
+
+O frontend mobile fica em `ui-mobile/`, o plugin Kotlin de VPN em `mobile/plugins/vpnservice/` (derivado do EasyTier, LGPL-3.0) e o backend Rust/Tauri em `src-mobile-tauri/`.
+
 ## Desenvolvimento e build
 
 O repositório é um workspace Cargo (`crates/clarp-core`, `crates/clarp` e `src-tauri`).
@@ -127,6 +145,9 @@ ui/                      # interface HTML/CSS/TypeScript do desktop
 crates/clarp-core/       # lógica compartilhada (config, convites, ciclo de vida EasyTier)
 crates/clarp/            # CLI headless `clarp` (Linux)
 src-tauri/               # app desktop (Tauri, tray, IPC)
+ui-mobile/               # frontend do app Android (spec 004)
+src-mobile-tauri/        # app Android (Tauri 2 Mobile + EasyTier embutido)
+mobile/plugins/vpnservice/ # plugin Tauri/Kotlin de VpnService (derivado do EasyTier, LGPL-3.0)
 scripts/                 # geração de ícones e download dos sidecars EasyTier
 licenses/                # texto da LGPL-3.0 do motor
 ```

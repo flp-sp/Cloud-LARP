@@ -1,0 +1,9 @@
+[default]
+description = "Permissões padrão do plugin de VPN do Cloud LARP"
+permissions = [
+  "allow-prepare-vpn",
+  "allow-start-vpn",
+  "allow-stop-vpn",
+  "allow-get-vpn-status",
+  "allow-registerListener",
+]

@@ -1,0 +1,16 @@
+[package]
+name = "tauri-plugin-vpnservice"
+version = "0.1.0"
+description = "Plugin Tauri de VPN (VpnService Android) do Cloud LARP, derivado do plugin do EasyTier 2.7.2 (LGPL-3.0)"
+edition = "2021"
+license = "LGPL-3.0-only"
+links = "tauri-plugin-vpnservice"
+exclude = []
+
+[dependencies]
+tauri = "2.13"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2.6", features = ["build"] }

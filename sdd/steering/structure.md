@@ -11,6 +11,9 @@ larp/
 │   ├── steering/               # product.md, tech.md, structure.md
 │   └── specs/                  # uma pasta por feature (requirements, design, tasks)
 ├── ui/                         # Frontend do cliente desktop (HTML/CSS/TypeScript + Vite)
+├── ui-mobile/                  # Frontend do app Android (spec 004, Tauri 2 Mobile)
+├── src-mobile-tauri/           # App Android (Rust/Tauri): EasyTier embutido, comandos, manifesto e config
+├── mobile/plugins/vpnservice/  # Plugin Tauri + Kotlin VpnService/notificação (derivado do EasyTier, LGPL-3.0)
 ├── crates/
 │   ├── clarp-core/src/
 │   │   ├── lib.rs              # expõe config e easytier

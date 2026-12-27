@@ -1,3 +1,9 @@
 [workspace]
-members = ["crates/clarp-core", "crates/clarp", "src-tauri"]
+members = [
+    "crates/clarp-core",
+    "crates/clarp",
+    "src-tauri",
+    "src-mobile-tauri",
+    "mobile/plugins/vpnservice",
+]
 resolver = "2"

@@ -1,0 +1,55 @@
+use serde::de::DeserializeOwned;
+use tauri::{
+    plugin::{PluginApi, PluginHandle},
+    AppHandle, Runtime,
+};
+
+use crate::models::*;
+
+#[cfg(target_os = "android")]
+const PLUGIN_IDENTIFIER: &str = "com.plugin.vpnservice";
+
+pub fn init<R: Runtime, C: DeserializeOwned>(
+    _app: &AppHandle<R>,
+    api: PluginApi<R, C>,
+) -> crate::Result<Vpnservice<R>> {
+    #[cfg(target_os = "android")]
+    let handle = api.register_android_plugin(PLUGIN_IDENTIFIER, "VpnServicePlugin")?;
+    #[cfg(not(target_os = "android"))]
+    let handle = {
+        let _ = api;
+        return Err(crate::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "plugin de VPN disponível apenas no Android",
+        )));
+    };
+    Ok(Vpnservice(handle))
+}
+
+pub struct Vpnservice<R: Runtime>(PluginHandle<R>);
+
+impl<R: Runtime> Vpnservice<R> {
+    pub fn prepare_vpn(&self, payload: VoidRequest) -> crate::Result<Status> {
+        self.0
+            .run_mobile_plugin("prepareVpn", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn start_vpn(&self, payload: StartVpnRequest) -> crate::Result<Status> {
+        self.0
+            .run_mobile_plugin("startVpn", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn stop_vpn(&self, payload: VoidRequest) -> crate::Result<Status> {
+        self.0
+            .run_mobile_plugin("stopVpn", payload)
+            .map_err(Into::into)
+    }
+
+    pub fn get_vpn_status(&self, payload: VoidRequest) -> crate::Result<VpnStatus> {
+        self.0
+            .run_mobile_plugin("getVpnStatus", payload)
+            .map_err(Into::into)
+    }
+}

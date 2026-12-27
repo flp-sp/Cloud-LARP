@@ -7,6 +7,7 @@
 - **CLI headless**: `clarp` (Rust + clap, Linux/Ubuntu Server), compartilhando a lógica de rede com o desktop via a biblioteca `clarp-core` em um workspace Cargo na raiz
 - **Motor de rede**: EasyTier 2.x (`easytier-core` + `easytier-cli`, LGPL-3.0), distribuído como binário separado (sidecar)
 - **Descoberta/relay**: nós públicos compartilhados da comunidade EasyTier (lista configurável)
+- **App mobile (spec 004)**: Tauri 2 Mobile (Android 8+, minSdk 26), UI web TS/HTML reaproveitada, `VpnService` em Kotlin (`mobile/plugins/vpnservice`) com EasyTier embutido como biblioteca Rust (`src-mobile-tauri`, via `attach_mobile_tun_fd`), sem root e sem sidecars; APK sideload via GitHub Releases
 - **Persistência**: arquivo local de redes com permissão restrita (`0600` no Linux), sem conta nem sincronização em nuvem; o CLI usa diretório isolado (`$XDG_DATA_HOME/cloud-larp-cli` ou `~/.local/share/cloud-larp-cli`)
 
 ## Padrões
