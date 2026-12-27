@@ -133,4 +133,4 @@ licenses/                # texto da LGPL-3.0 do motor
 
 ## Licenças
 
-O código do Cloud LARP é distribuído junto com o binário separado do EasyTier sob **LGPL-3.0**. Veja `THIRD_PARTY_NOTICES.md` e `licenses/LGPL-3.0.txt`.
+O código do Cloud LARP é distribuído junto com o binário separado do EasyTier sob **LGPL-3.0**. Veja `LICENSE`, `THIRD_PARTY_NOTICES.md` e `licenses/LGPL-3.0.txt`.
