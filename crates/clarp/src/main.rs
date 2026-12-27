@@ -73,7 +73,7 @@ enum Commands {
         #[arg(long)]
         no_tun: bool,
         /// Segundos de espera pelo IP virtual
-        #[arg(long, value_name = "SEGUNDOS", default_value_t = 10)]
+        #[arg(long, value_name = "SEGUNDOS", default_value_t = 30)]
         wait: u64,
     },
     /// Desconecta da rede atual
@@ -490,11 +490,12 @@ fn cmd_hop(json: bool, name: &str, no_tun: bool, wait_secs: u64) -> Result<(), C
     }
 
     Err(CliError::runtime(format!(
-        "Tempo limite ({}s) aguardando o IP virtual da rede '{}'. O motor continua em execução (PID {}) — verifique `clarp status` e o log em {}; use `clarp bail` para encerrar.",
+        "Tempo limite ({}s) aguardando o IP virtual da rede '{}'. O motor continua em execução (PID {}) — verifique `clarp status` e o log em {}; se o TUN/DHCP demorar mais, tente `clarp hop {} --wait 60`; use `clarp bail` para encerrar.",
         wait_secs,
         network.name,
         pid,
-        log.display()
+        log.display(),
+        network.name
     )))
 }
 
@@ -778,5 +779,27 @@ fn print_peers(peers: &[PeerInfo]) {
             w2 = widths[2],
             w3 = widths[3]
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hop_default_wait_covers_slow_tun_and_dhcp() {
+        let cli = Cli::try_parse_from(["clarp", "hop", "minha-rede"]).unwrap();
+        match cli.command {
+            Commands::Hop {
+                name,
+                no_tun,
+                wait,
+            } => {
+                assert_eq!(name, "minha-rede");
+                assert!(!no_tun);
+                assert_eq!(wait, 30);
+            }
+            _ => panic!("esperado subcomando hop"),
+        }
     }
 }

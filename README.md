@@ -66,6 +66,7 @@ clarp index --show-secrets
 
 # 4. Conectar (exige root/sudo no Ubuntu Server para criar a interface TUN)
 sudo clarp hop minha-sala
+sudo clarp hop minha-sala --wait 60             # se o TUN/DHCP demorar mais que 30s (padrão)
 clarp hop minha-sala --no-tun --wait 10          # apenas testes, sem root/TUN
 
 # 5. Consultar estado, IP virtual e peers
