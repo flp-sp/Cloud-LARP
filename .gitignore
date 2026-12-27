@@ -21,3 +21,6 @@ src-tauri/resources/easytier/
 
 # Protótipos locais
 cloud-larp-abas.html
+
+# Android plugin build output
+mobile/plugins/vpnservice/android/build/
