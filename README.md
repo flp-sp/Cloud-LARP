@@ -48,7 +48,7 @@ e adicione `tcp://<ip-da-vps>:11010` nos nós públicos do cliente. Libere a por
 
 ## CLI para servidores Linux (`clarp`)
 
-Além do cliente desktop, o projeto tem um cliente headless (`clarp`) para servidores Linux (testado em Ubuntu Server), sem interface gráfica, usando o mesmo motor EasyTier e o mesmo formato de rede/convite. O CLI usa um diretório de dados isolado do app desktop (`$XDG_DATA_HOME/cloud-larp-cli` ou `~/.local/share/cloud-larp-cli`; pode ser sobrescrito por `CLOUD_LARP_CLI_DATA_DIR`) e não exige login.
+Além do cliente desktop, o projeto tem um cliente headless (`clarp`) para servidores Linux (testado em Ubuntu Server), sem interface gráfica, usando o mesmo motor EasyTier e o mesmo formato de rede/convite. O CLI usa um diretório de dados isolado do app desktop (`$XDG_DATA_HOME/cloud-larp-cli` ou `~/.local/share/cloud-larp-cli`; pode ser sobrescrito por `CLOUD_LARP_CLI_DATA_DIR`) e não exige login. Quando executado com `sudo`, o CLI usa o diretório do usuário que invocou o `sudo` (não `/root`), mantendo redes e estado compartilhados entre os comandos com e sem privilégio.
 
 ```sh
 # 1. Gerar uma rede (nome + senha) e salvar localmente (não conecta)

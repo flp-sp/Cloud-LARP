@@ -17,8 +17,8 @@ use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 use store::{
-    ensure_data_dir, instance_path, live_pid, load_cli_store, load_state, log_path, pid_path,
-    save_cli_store, save_state, terminate_pid, CliState,
+    chown_to_invoker, ensure_data_dir, instance_path, live_pid, load_cli_store, load_state,
+    log_path, pid_path, save_cli_store, save_state, state_path, terminate_pid, CliState, SudoUser,
 };
 use util::{format_timestamp, is_root, mask_secret, read_value_or_stdin, strip_prefix_len};
 
@@ -415,6 +415,21 @@ fn cmd_hop(json: bool, name: &str, no_tun: bool, wait_secs: u64) -> Result<(), C
             no_tun,
         },
     )?;
+
+    // Arquivos criados como root precisam voltar ao dono do usuário invocador para
+    // que `status`, `bail`, `drop` e próximos `hop` funcionem sem sudo.
+    let sudo = SudoUser::from_env();
+    let instances_dir = dir.join("instances");
+    let state = state_path(&dir);
+    for path in [
+        instances_dir.as_path(),
+        config_path.as_path(),
+        log.as_path(),
+        pid_file.as_path(),
+        state.as_path(),
+    ] {
+        chown_to_invoker(path, sudo.as_ref());
+    }
 
     let started = Instant::now();
     let deadline = started + Duration::from_secs(wait_secs);

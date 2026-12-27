@@ -10,6 +10,106 @@ use crate::error::CliError;
 
 pub const DATA_DIR_ENV: &str = "CLOUD_LARP_CLI_DATA_DIR";
 
+/// Identidade do usuário que invocou `sudo`, usada para manter o diretório de
+/// dados e os arquivos do motor acessíveis ao usuário normal após o `hop`.
+#[derive(Debug, Clone)]
+pub struct SudoUser {
+    pub home: PathBuf,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+impl SudoUser {
+    /// Só retorna `Some` quando o processo roda como root elevado por `sudo`.
+    pub fn from_env() -> Option<Self> {
+        #[cfg(unix)]
+        {
+            if unsafe { libc::geteuid() } != 0 {
+                return None;
+            }
+            let user = std::env::var("SUDO_USER")
+                .ok()
+                .filter(|s| !s.trim().is_empty())?;
+            let passwd = lookup_passwd(&user);
+            let uid = std::env::var("SUDO_UID")
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .or_else(|| passwd.as_ref().map(|p| p.uid))?;
+            let gid = std::env::var("SUDO_GID")
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .or_else(|| passwd.as_ref().map(|p| p.gid))?;
+            let home = std::env::var("SUDO_HOME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .or_else(|| passwd.map(|p| p.home))?;
+            Some(Self { home, uid, gid })
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+}
+
+#[cfg(unix)]
+struct PasswdInfo {
+    uid: u32,
+    gid: u32,
+    home: PathBuf,
+}
+
+#[cfg(unix)]
+fn lookup_passwd(user: &str) -> Option<PasswdInfo> {
+    use std::ffi::{CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+
+    let c_user = CString::new(user).ok()?;
+    let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    let rc = unsafe {
+        libc::getpwnam_r(
+            c_user.as_ptr(),
+            pwd.as_mut_ptr(),
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut result,
+        )
+    };
+    if rc != 0 || result.is_null() {
+        return None;
+    }
+    let pwd = unsafe { pwd.assume_init() };
+    let home = PathBuf::from(std::ffi::OsStr::from_bytes(
+        unsafe { CStr::from_ptr(pwd.pw_dir) }.to_bytes(),
+    ));
+    Some(PasswdInfo {
+        uid: pwd.pw_uid,
+        gid: pwd.pw_gid,
+        home,
+    })
+}
+
+/// Ajusta o dono de um arquivo/diretório criado durante um comando elevado.
+#[cfg(unix)]
+pub fn chown_to_invoker(path: &Path, sudo: Option<&SudoUser>) {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    if let Some(sudo) = sudo {
+        if let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) {
+            unsafe {
+                let _ = libc::chown(c_path.as_ptr(), sudo.uid, sudo.gid);
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn chown_to_invoker(_path: &Path, _sudo: Option<&SudoUser>) {}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CliState {
     #[serde(default)]
@@ -21,21 +121,40 @@ pub struct CliState {
 }
 
 /// Diretório de dados isolado do CLI (não compartilhado com o app desktop).
+/// Sob `sudo`, resolve para o diretório do usuário invocador, não para `/root`.
 pub fn data_dir() -> Result<PathBuf, CliError> {
-    if let Ok(dir) = std::env::var(DATA_DIR_ENV) {
-        if !dir.trim().is_empty() {
-            return Ok(PathBuf::from(dir.trim()));
-        }
+    resolve_data_dir(
+        std::env::var(DATA_DIR_ENV).ok().as_deref(),
+        std::env::var("XDG_DATA_HOME").ok().as_deref(),
+        std::env::var("HOME").ok().as_deref(),
+        SudoUser::from_env().as_ref(),
+    )
+}
+
+fn resolve_data_dir(
+    explicit: Option<&str>,
+    xdg: Option<&str>,
+    home: Option<&str>,
+    sudo: Option<&SudoUser>,
+) -> Result<PathBuf, CliError> {
+    if let Some(dir) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(dir));
     }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        if !xdg.trim().is_empty() {
-            return Ok(PathBuf::from(xdg.trim()).join("cloud-larp-cli"));
+    if let Some(sudo) = sudo {
+        // `sudo -E` pode preservar o XDG_DATA_HOME do usuário; `sudo -i` pode
+        // deixar o de root. Só aceitamos o XDG que esteja sob o home do invocador.
+        if let Some(xdg) = xdg.map(str::trim).filter(|s| !s.is_empty()) {
+            if Path::new(xdg).starts_with(&sudo.home) {
+                return Ok(PathBuf::from(xdg).join("cloud-larp-cli"));
+            }
         }
+        return Ok(sudo.home.join(".local/share/cloud-larp-cli"));
     }
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.trim().is_empty() {
-            return Ok(PathBuf::from(home.trim()).join(".local/share/cloud-larp-cli"));
-        }
+    if let Some(xdg) = xdg.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(xdg).join("cloud-larp-cli"));
+    }
+    if let Some(home) = home.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(home).join(".local/share/cloud-larp-cli"));
     }
     Err(CliError::runtime(format!(
         "Não foi possível determinar o diretório de dados. Defina {DATA_DIR_ENV} ou HOME."
@@ -51,6 +170,7 @@ pub fn ensure_data_dir() -> Result<PathBuf, CliError> {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
     }
+    chown_to_invoker(&dir, SudoUser::from_env().as_ref());
     Ok(dir)
 }
 
@@ -59,8 +179,11 @@ pub fn load_cli_store(dir: &Path) -> Store {
 }
 
 pub fn save_cli_store(dir: &Path, store: &Store) -> Result<(), CliError> {
-    save_store(&store_path(dir), store)
-        .map_err(|e| CliError::runtime(format!("Falha ao salvar redes: {e}")))
+    let path = store_path(dir);
+    save_store(&path, store)
+        .map_err(|e| CliError::runtime(format!("Falha ao salvar redes: {e}")))?;
+    chown_to_invoker(&path, SudoUser::from_env().as_ref());
+    Ok(())
 }
 
 pub fn state_path(dir: &Path) -> PathBuf {
@@ -89,8 +212,11 @@ pub fn load_state(dir: &Path) -> CliState {
 pub fn save_state(dir: &Path, state: &CliState) -> Result<(), CliError> {
     let json = serde_json::to_string_pretty(state)
         .map_err(|e| CliError::runtime(format!("Falha ao serializar estado: {e}")))?;
-    write_private(&state_path(dir), &json)
-        .map_err(|e| CliError::runtime(format!("Falha ao salvar estado: {e}")))
+    let path = state_path(dir);
+    write_private(&path, &json)
+        .map_err(|e| CliError::runtime(format!("Falha ao salvar estado: {e}")))?;
+    chown_to_invoker(&path, SudoUser::from_env().as_ref());
+    Ok(())
 }
 
 /// Escreve um arquivo com permissão `0600` de forma atômica (tmp + rename).
@@ -222,5 +348,66 @@ mod tests {
         let dir = temp_dir("nostate");
         assert!(load_state(&dir).active_id.is_none());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    fn fake_sudo(home: &str) -> SudoUser {
+        SudoUser {
+            home: PathBuf::from(home),
+            uid: 1000,
+            gid: 1000,
+        }
+    }
+
+    #[test]
+    fn data_dir_resolves_invoker_home_under_sudo() {
+        let sudo = fake_sudo("/home/flp-srv");
+        // HOME do root e XDG_DATA_HOME de root não devem interferir.
+        let dir = resolve_data_dir(
+            None,
+            Some("/root/.local/share"),
+            Some("/root"),
+            Some(&sudo),
+        )
+        .unwrap();
+        assert_eq!(dir, PathBuf::from("/home/flp-srv/.local/share/cloud-larp-cli"));
+    }
+
+    #[test]
+    fn data_dir_under_sudo_honors_invoker_xdg() {
+        let sudo = fake_sudo("/home/flp-srv");
+        let dir = resolve_data_dir(
+            None,
+            Some("/home/flp-srv/.local/share"),
+            Some("/root"),
+            Some(&sudo),
+        )
+        .unwrap();
+        assert_eq!(dir, PathBuf::from("/home/flp-srv/.local/share/cloud-larp-cli"));
+    }
+
+    #[test]
+    fn data_dir_explicit_env_wins_over_sudo() {
+        let sudo = fake_sudo("/home/flp-srv");
+        let dir = resolve_data_dir(
+            Some("/srv/clarp-data"),
+            Some("/root/.local/share"),
+            Some("/root"),
+            Some(&sudo),
+        )
+        .unwrap();
+        assert_eq!(dir, PathBuf::from("/srv/clarp-data"));
+    }
+
+    #[test]
+    fn data_dir_without_sudo_uses_xdg_then_home() {
+        assert_eq!(
+            resolve_data_dir(None, Some("/tmp/xdg"), Some("/home/user"), None).unwrap(),
+            PathBuf::from("/tmp/xdg/cloud-larp-cli")
+        );
+        assert_eq!(
+            resolve_data_dir(None, None, Some("/home/user"), None).unwrap(),
+            PathBuf::from("/home/user/.local/share/cloud-larp-cli")
+        );
+        assert!(resolve_data_dir(None, None, None, None).is_err());
     }
 }

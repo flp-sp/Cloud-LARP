@@ -15,7 +15,7 @@
 
 - CLI **Linux-only** (testado em Ubuntu Server, x86_64 e arm64), conforme exceção registrada na constituição.
 - `gen` e `sneak` **apenas salvam** a rede localmente; a conexão é sempre explícita via `hop`.
-- O CLI usa diretório de dados **próprio e isolado** do app desktop: `$CLOUD_LARP_CLI_DATA_DIR`, senão `$XDG_DATA_HOME/cloud-larp-cli`, senão `~/.local/share/cloud-larp-cli`.
+- O CLI usa diretório de dados **próprio e isolado** do app desktop: `$CLOUD_LARP_CLI_DATA_DIR`, senão `$XDG_DATA_HOME/cloud-larp-cli`, senão `~/.local/share/cloud-larp-cli`. Sob `sudo`, usa o home do usuário invocador (`SUDO_HOME`/`SUDO_USER`) em vez de `/root`, e devolve ao invocador a propriedade dos arquivos criados com privilégio.
 - **Nome da rede é chave única** no armazenamento do CLI; `hop`/`drop` identificam a rede pelo nome.
 - No Ubuntu Server o `hop` exige **root/sudo** para criar a interface TUN; não usa `pkexec`/polkit. `--no-tun` dispensa root e destina-se apenas a testes.
 - Códigos de saída: `0` sucesso, `1` erro operacional, `2` uso/validação, `3` privilégio insuficiente.
