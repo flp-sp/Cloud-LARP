@@ -84,7 +84,7 @@ jobs:
       - name: Cache do Rust
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
           key: ${{ matrix.target }}
 
       - name: Cache dos sidecars EasyTier
@@ -106,16 +106,110 @@ jobs:
         with:
           name: cloud-larp-${{ matrix.name }}
           path: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
-            src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
-            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
-            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            target/${{ matrix.target }}/release/bundle/deb/*.deb
+            target/${{ matrix.target }}/release/bundle/rpm/*.rpm
+            target/${{ matrix.target }}/release/bundle/msi/*.msi
+            target/${{ matrix.target }}/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+  cli-linux:
+    name: cli-linux-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            deb_arch: amd64
+          - arch: arm64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            deb_arch: arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Configurar Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache do Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          key: cli-${{ matrix.arch }}
+
+      - name: Cache dos sidecars EasyTier
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/binaries
+          key: easytier-${{ runner.os }}-${{ matrix.target }}-${{ env.EASYTIER_VERSION }}
+
+      - name: Baixar sidecars EasyTier
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/fetch-easytier.mjs ${{ env.EASYTIER_VERSION }}
+
+      - name: Compilar clarp
+        run: cargo build --release --locked -p clarp
+
+      - name: Empacotar CLI (tar.gz + .deb)
+        env:
+          ARCH: ${{ matrix.arch }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          TRIPLE: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          STAGE="clarp-linux-${ARCH}"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/bin" "$STAGE/licenses"
+          cp target/release/clarp "$STAGE/bin/clarp"
+          cp "src-tauri/binaries/easytier-core-${TRIPLE}" "$STAGE/bin/easytier-core"
+          cp "src-tauri/binaries/easytier-cli-${TRIPLE}" "$STAGE/bin/easytier-cli"
+          cp THIRD_PARTY_NOTICES.md "$STAGE/"
+          cp licenses/LGPL-3.0.txt "$STAGE/licenses/"
+          tar -C "$STAGE" -czf "clarp-linux-${ARCH}.tar.gz" .
+
+          DEB="clarp_${VERSION}_${DEB_ARCH}"
+          rm -rf "$DEB"
+          mkdir -p "$DEB/DEBIAN" "$DEB/usr/bin" "$DEB/usr/share/doc/clarp"
+          cp target/release/clarp "$DEB/usr/bin/clarp"
+          cp "src-tauri/binaries/easytier-core-${TRIPLE}" "$DEB/usr/bin/easytier-core"
+          cp "src-tauri/binaries/easytier-cli-${TRIPLE}" "$DEB/usr/bin/easytier-cli"
+          cp THIRD_PARTY_NOTICES.md licenses/LGPL-3.0.txt "$DEB/usr/share/doc/clarp/"
+          printf '%s\n' \
+            "Package: clarp" \
+            "Version: ${VERSION}" \
+            "Section: net" \
+            "Priority: optional" \
+            "Architecture: ${DEB_ARCH}" \
+            "Depends: libc6" \
+            "Maintainer: Cloud LARP <noreply@cloudlarp.local>" \
+            "Description: Cloud LARP CLI - cliente headless para servidores Linux" \
+            > "$DEB/DEBIAN/control"
+          dpkg-deb --build "$DEB" "clarp_${VERSION}_${DEB_ARCH}.deb"
+
+      - name: Enviar artefatos CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: clarp-linux-${{ matrix.arch }}
+          path: |
+            clarp-linux-${{ matrix.arch }}.tar.gz
+            clarp_*_${{ matrix.deb_arch }}.deb
           if-no-files-found: error
 
   release:
     name: Publicar release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, cli-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write

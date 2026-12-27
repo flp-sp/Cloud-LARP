@@ -43,8 +43,14 @@ pub fn generate_toml(network: &Network, nodes: &[String]) -> String {
     out.push_str("instance_name = \"cloud-larp\"\n");
     out.push_str(&format!("dhcp = \"{DEFAULT_SUBNET}\"\n"));
     out.push_str("\n[network_identity]\n");
-    out.push_str(&format!("network_name = \"{}\"\n", escape_toml(&network.name)));
-    out.push_str(&format!("network_secret = \"{}\"\n", escape_toml(&network.secret)));
+    out.push_str(&format!(
+        "network_name = \"{}\"\n",
+        escape_toml(&network.name)
+    ));
+    out.push_str(&format!(
+        "network_secret = \"{}\"\n",
+        escape_toml(&network.secret)
+    ));
     out.push_str("\n[flags]\n");
     out.push_str("enable_encryption = true\n");
     for uri in nodes {
@@ -80,36 +86,65 @@ fn sidecar_filename(name: &str) -> String {
     format!("{name}-{}{ext}", target_triple())
 }
 
-pub fn resolve_binary(name: &str) -> PathBuf {
-    let sidecar = sidecar_filename(name);
-    let mut candidates = Vec::new();
-
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join(&sidecar));
-            candidates.push(dir.join(format!("{name}{}", if cfg!(windows) { ".exe" } else { "" })));
-            candidates.push(dir.join("resources").join("easytier").join(if cfg!(windows) {
-                format!("{name}.exe")
-            } else {
-                name.to_string()
-            }));
-        }
-    }
-    if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
-        candidates.push(Path::new(&manifest).join("binaries").join(&sidecar));
-    }
-    candidates.push(PathBuf::from(if cfg!(windows) {
+fn plain_binary_name(name: &str) -> String {
+    if cfg!(windows) {
         format!("{name}.exe")
     } else {
         name.to_string()
-    }));
+    }
+}
+
+pub fn resolve_binary(name: &str) -> PathBuf {
+    resolve_binary_with_extra(name, &[])
+}
+
+/// Localiza um binário do EasyTier considerando diretórios extras (ex.: `<data_dir>/bin` do CLI).
+/// Ordem: diretórios extras, `CLOUD_LARP_ET_BIN_DIR`, diretório do executável atual,
+/// `src-tauri/binaries` (layout de desenvolvimento), e por fim o `PATH`.
+pub fn resolve_binary_with_extra(name: &str, extra_dirs: &[PathBuf]) -> PathBuf {
+    let sidecar = sidecar_filename(name);
+    let plain = plain_binary_name(name);
+    let mut candidates = Vec::new();
+
+    for dir in extra_dirs {
+        candidates.push(dir.join(&sidecar));
+        candidates.push(dir.join(&plain));
+    }
+    if let Ok(dir) = std::env::var("CLOUD_LARP_ET_BIN_DIR") {
+        let dir = PathBuf::from(dir);
+        candidates.push(dir.join(&sidecar));
+        candidates.push(dir.join(&plain));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(&sidecar));
+            candidates.push(dir.join(&plain));
+            candidates.push(dir.join("resources").join("easytier").join(&plain));
+        }
+    }
+    // `CARGO_MANIFEST_DIR` da biblioteca fica em `crates/clarp-core`;
+    // o layout do repositório guarda os sidecars em `src-tauri/binaries`.
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    candidates.push(manifest.join("binaries").join(&sidecar));
+    candidates.push(
+        manifest
+            .join("..")
+            .join("..")
+            .join("src-tauri")
+            .join("binaries")
+            .join(&sidecar),
+    );
+    if let Ok(runtime_manifest) = std::env::var("CARGO_MANIFEST_DIR") {
+        candidates.push(Path::new(&runtime_manifest).join("binaries").join(&sidecar));
+    }
+    candidates.push(PathBuf::from(&plain));
 
     for candidate in candidates {
         if candidate.is_file() {
             return candidate;
         }
     }
-    PathBuf::from(name)
+    PathBuf::from(plain)
 }
 
 pub fn binary_status() -> (bool, String) {
@@ -152,8 +187,7 @@ pub fn start_core(config_path: &Path, log_path: &Path, pid_path: &Path) -> Resul
         .try_clone()
         .map_err(|e| format!("Não foi possível abrir log: {e}"))?;
 
-    let mut args = vec!["--config-file".to_string(), config_path.display().to_string()];
-    args.extend(rpc_args());
+    let args = core_args(config_path, &[]);
 
     #[cfg(target_os = "linux")]
     {
@@ -185,17 +219,63 @@ pub fn start_core(config_path: &Path, log_path: &Path, pid_path: &Path) -> Resul
     Ok(())
 }
 
+fn core_args(config_path: &Path, extra_args: &[String]) -> Vec<String> {
+    let mut args = vec![
+        "--config-file".to_string(),
+        config_path.display().to_string(),
+    ];
+    args.extend(rpc_args());
+    args.extend(extra_args.iter().cloned());
+    args
+}
+
+/// Inicia o `easytier-core` diretamente (sem pkexec/UAC), como processo destacado
+/// em uma nova sessão. Usado pelo CLI Linux, que exige execução como root.
+/// Retorna o PID gravado em `pid_path`.
+pub fn start_core_direct_with(
+    core: &Path,
+    config_path: &Path,
+    log_path: &Path,
+    pid_path: &Path,
+    extra_args: &[String],
+) -> Result<u32, String> {
+    if !core.is_file() {
+        return Err(format!(
+            "Binário easytier-core não encontrado em {}.",
+            core.display()
+        ));
+    }
+    if let Some(parent) = log_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let log = File::create(log_path).map_err(|e| format!("Não foi possível criar log: {e}"))?;
+    let log_err = log
+        .try_clone()
+        .map_err(|e| format!("Não foi possível abrir log: {e}"))?;
+    let args = core_args(config_path, extra_args);
+    spawn_direct_returning_pid(core, &args, log, log_err, pid_path)
+}
+
 #[cfg(target_os = "linux")]
 unsafe fn libc_getuid() -> u32 {
     unsafe { libc::getuid() }
 }
 
 #[cfg(target_os = "linux")]
-fn spawn_pkexec(core: &Path, args: &[String], log_path: &Path, pid_path: &Path) -> Result<(), String> {
+fn spawn_pkexec(
+    core: &Path,
+    args: &[String],
+    log_path: &Path,
+    pid_path: &Path,
+) -> Result<(), String> {
     let _ = fs::remove_file(pid_path);
     // O shell elevado grava o próprio PID (que vira o do easytier-core via exec)
     // para que possamos encerrar o processo depois com pkexec.
-    let mut script = format!("echo $$ > '{}'; exec '{}'", pid_path.display(), core.display());
+    let mut script = format!(
+        "echo $$ > '{}'; exec '{}'",
+        pid_path.display(),
+        core.display()
+    );
     for arg in args {
         script.push(' ');
         script.push_str(&shell_quote(arg));
@@ -203,7 +283,13 @@ fn spawn_pkexec(core: &Path, args: &[String], log_path: &Path, pid_path: &Path) 
     script.push_str(&format!(" >> '{}' 2>&1", log_path.display()));
 
     let mut env_parts = Vec::new();
-    for key in ["DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"] {
+    for key in [
+        "DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "WAYLAND_DISPLAY",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ] {
         if let Ok(val) = std::env::var(key) {
             env_parts.push(format!("{}={}", key, shell_quote(&val)));
         }
@@ -237,16 +323,35 @@ fn spawn_direct(
     log_err: File,
     pid_path: &Path,
 ) -> Result<(), String> {
+    spawn_direct_returning_pid(core, args, log, log_err, pid_path).map(|_| ())
+}
+
+fn spawn_direct_returning_pid(
+    core: &Path,
+    args: &[String],
+    log: File,
+    log_err: File,
+    pid_path: &Path,
+) -> Result<u32, String> {
     let mut cmd = Command::new(core);
     cmd.args(args)
+        .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err));
 
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // Novo grupo de processos para facilitar o encerramento
-        cmd.process_group(0);
+        // Nova sessão/grupo de processos: o motor continua rodando depois que o
+        // processo pai (CLI/app) termina e pode ser encerrado por -PID.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
 
     #[cfg(windows)]
@@ -259,8 +364,9 @@ fn spawn_direct(
     let child: Child = cmd
         .spawn()
         .map_err(|e| format!("Falha ao iniciar easytier-core: {e}"))?;
-    let _ = fs::write(pid_path, child.id().to_string());
-    Ok(())
+    let pid = child.id();
+    let _ = fs::write(pid_path, pid.to_string());
+    Ok(pid)
 }
 
 #[cfg(windows)]
@@ -340,7 +446,9 @@ pub fn stop_core(pid_path: &Path) -> Result<(), String> {
 
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).output();
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .output();
     }
     Ok(())
 }
@@ -379,19 +487,28 @@ pub fn read_log_tail(log_path: &Path, max_lines: usize) -> Vec<String> {
 /// Consulta `easytier-cli -o json node` e `peer`.
 pub fn fetch_status() -> (Option<NodeInfo>, Vec<PeerInfo>, Option<String>) {
     let cli = resolve_binary("easytier-cli");
+    fetch_status_with_cli(&cli)
+}
+
+/// Consulta o status usando um caminho de `easytier-cli` já resolvido.
+pub fn fetch_status_with_cli(cli: &Path) -> (Option<NodeInfo>, Vec<PeerInfo>, Option<String>) {
     if !cli.is_file() {
-        return (None, Vec::new(), Some("easytier-cli não encontrado.".to_string()));
+        return (
+            None,
+            Vec::new(),
+            Some("easytier-cli não encontrado.".to_string()),
+        );
     }
 
     let mut err = None;
-    let node = match run_cli(&cli, "node") {
+    let node = match run_cli(cli, "node") {
         Ok(raw) => parse_node(&raw),
         Err(e) => {
             err = Some(e);
             None
         }
     };
-    let peers = match run_cli(&cli, "peer") {
+    let peers = match run_cli(cli, "peer") {
         Ok(raw) => parse_peers(&raw),
         Err(e) => {
             if err.is_none() {
@@ -401,6 +518,31 @@ pub fn fetch_status() -> (Option<NodeInfo>, Vec<PeerInfo>, Option<String>) {
         }
     };
     (node, peers, err)
+}
+
+/// Lê o PID salvo em `pid_path`, se existir e for válido.
+pub fn read_pid(pid_path: &Path) -> Option<u32> {
+    fs::read_to_string(pid_path)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u32>().ok())
+}
+
+/// Verifica se um processo está vivo (Unix).
+#[cfg(unix)]
+pub fn pid_is_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let rc = unsafe { libc::kill(pid as i32, 0) };
+    if rc == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+pub fn pid_is_alive(_pid: u32) -> bool {
+    false
 }
 
 fn run_cli(cli: &Path, subcommand: &str) -> Result<String, String> {
@@ -416,7 +558,10 @@ fn run_cli(cli: &Path, subcommand: &str) -> Result<String, String> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            format!("easytier-cli {subcommand} falhou (código {:?})", output.status.code())
+            format!(
+                "easytier-cli {subcommand} falhou (código {:?})",
+                output.status.code()
+            )
         } else {
             stderr
         });
@@ -446,7 +591,11 @@ fn command_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<Output, 
             if let Some(mut pipe) = child.stderr.take() {
                 let _ = pipe.read_to_end(&mut stderr);
             }
-            return Ok(Output { status, stdout, stderr });
+            return Ok(Output {
+                status,
+                stdout,
+                stderr,
+            });
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
@@ -487,7 +636,11 @@ fn parse_peers(raw: &str) -> Vec<PeerInfo> {
     let list = value.as_array().cloned().unwrap_or_else(|| vec![value]);
     list.iter()
         .filter_map(|item| {
-            let obj = item.get("result").unwrap_or(item).get("value").unwrap_or(item);
+            let obj = item
+                .get("result")
+                .unwrap_or(item)
+                .get("value")
+                .unwrap_or(item);
             // O EasyTier inclui a própria máquina na lista com cost = "Local".
             if obj.get("cost").and_then(|v| v.as_str()) == Some("Local") {
                 return None;
@@ -518,7 +671,11 @@ fn parse_peers(raw: &str) -> Vec<PeerInfo> {
 }
 
 /// Salva o TOML da rede em disco, retornando o caminho.
-pub fn write_config(app_data_dir: &Path, network: &Network, nodes: &[String]) -> Result<PathBuf, String> {
+pub fn write_config(
+    app_data_dir: &Path,
+    network: &Network,
+    nodes: &[String],
+) -> Result<PathBuf, String> {
     let dir = app_data_dir.join("instances");
     fs::create_dir_all(&dir).map_err(|e| format!("Falha ao criar pasta de instâncias: {e}"))?;
     let path = dir.join(format!("{}.toml", network.id));
@@ -544,7 +701,11 @@ mod tests {
         let net = generate_network();
         let toml = generate_toml(
             &net,
-            &["tcp://node.example.com:11010".to_string(), "#comment".to_string(), "".to_string()],
+            &[
+                "tcp://node.example.com:11010".to_string(),
+                "#comment".to_string(),
+                "".to_string(),
+            ],
         );
         assert!(toml.contains(&format!("network_name = \"{}\"", net.name)));
         assert!(toml.contains(&format!("network_secret = \"{}\"", net.secret)));

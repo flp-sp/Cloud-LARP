@@ -39,7 +39,7 @@ fn random_string(len: usize) -> String {
 }
 
 pub fn generate_network() -> Network {
-    let id = uuid_v4_like();
+    let id = new_id();
     let name = format!("larp-{}", random_string(6).to_lowercase());
     let secret = random_string(28);
     Network {
@@ -49,6 +49,11 @@ pub fn generate_network() -> Network {
         created_at: now_secs(),
         auto_connect: false,
     }
+}
+
+/// Gera um identificador aleatório único no formato semelhante a UUID v4.
+pub fn new_id() -> String {
+    uuid_v4_like()
 }
 
 fn uuid_v4_like() -> String {
@@ -261,7 +266,10 @@ mod tests {
 
     #[test]
     fn validates_custom_network_name() {
-        assert_eq!(validate_network_name("  Sala do Sabado  ").unwrap(), "Sala do Sabado");
+        assert_eq!(
+            validate_network_name("  Sala do Sabado  ").unwrap(),
+            "Sala do Sabado"
+        );
         assert!(validate_network_name("   ").is_err());
         assert!(validate_network_name("a".repeat(65).as_str()).is_err());
         assert!(validate_network_name("rede?com?s=1").is_err());

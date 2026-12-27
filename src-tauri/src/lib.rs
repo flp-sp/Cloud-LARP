@@ -1,11 +1,11 @@
-mod config;
-mod easytier;
-
-use config::{
-    build_invite, effective_public_nodes, generate_network, load_store, parse_invite, save_store,
-    store_path, validate_network_fields, validate_network_name, InviteData, Network, Store,
+use clarp_core::config::{
+    self, build_invite, effective_public_nodes, generate_network, load_store, parse_invite,
+    save_store, store_path, validate_network_fields, validate_network_name, InviteData, Network,
+    Store,
 };
-use easytier::{fetch_status, read_log_tail, start_core, stop_core, write_config, PeerInfo};
+use clarp_core::easytier::{
+    self, fetch_status, read_log_tail, start_core, stop_core, write_config, PeerInfo,
+};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -137,9 +137,15 @@ fn friendly_error(err: &str, app_data_dir: &Path) -> String {
     let log = read_log_tail(&app_data_dir.join("easytier.log"), 40)
         .join("\n")
         .to_lowercase();
-    if ["polkit", "not authorized", "request dismissed", "authentication", "não autorizado"]
-        .iter()
-        .any(|needle| log.contains(needle))
+    if [
+        "polkit",
+        "not authorized",
+        "request dismissed",
+        "authentication",
+        "não autorizado",
+    ]
+    .iter()
+    .any(|needle| log.contains(needle))
     {
         return "Autorização de administrador negada ou cancelada. Confirme o prompt do sistema (pkexec/UAC) para iniciar a rede."
             .to_string();
@@ -217,7 +223,12 @@ fn spawn_poller(app: AppHandle, shared: Arc<SharedState>) {
             continue;
         }
         if let Some(node) = node {
-            let ip = node.ipv4.split('/').next().unwrap_or(&node.ipv4).to_string();
+            let ip = node
+                .ipv4
+                .split('/')
+                .next()
+                .unwrap_or(&node.ipv4)
+                .to_string();
             if !ip.is_empty() {
                 core.virtual_ip = Some(ip);
                 core.status = "connected".to_string();
@@ -364,7 +375,10 @@ fn remove_network(app: AppHandle, shared: State<'_, AppState>, id: String) -> Ve
     let networks = {
         let mut core = shared.0.lock();
         core.store.networks.retain(|n| n.id != id);
-        let path = core.app_data_dir.join("instances").join(format!("{id}.toml"));
+        let path = core
+            .app_data_dir
+            .join("instances")
+            .join(format!("{id}.toml"));
         let _ = fs::remove_file(path);
         persist(&core);
         core.store.networks.clone()
@@ -437,8 +451,8 @@ fn build_tray(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let toggle = MenuItem::with_id(app, "toggle", "Conectar / Desconectar", true, None::<&str>)
         .map_err(|e| e.to_string())?;
-    let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
+    let quit =
+        MenuItem::with_id(app, "quit", "Sair", true, None::<&str>).map_err(|e| e.to_string())?;
     let menu = Menu::with_items(app, &[&show, &toggle, &quit]).map_err(|e| e.to_string())?;
 
     TrayIconBuilder::with_id("main-tray")
@@ -456,14 +470,16 @@ fn build_tray(app: &AppHandle) -> Result<(), String> {
                 } else {
                     let choice = {
                         let core = shared.lock();
-                        core.active.clone().or_else(|| {
-                            core.store
-                                .active_id
-                                .as_ref()
-                                .and_then(|id| core.store.networks.iter().find(|n| &n.id == id))
-                                .cloned()
-                        })
-                        .or_else(|| core.store.networks.first().cloned())
+                        core.active
+                            .clone()
+                            .or_else(|| {
+                                core.store
+                                    .active_id
+                                    .as_ref()
+                                    .and_then(|id| core.store.networks.iter().find(|n| &n.id == id))
+                                    .cloned()
+                            })
+                            .or_else(|| core.store.networks.first().cloned())
                     };
                     if let Some(net) = choice {
                         let _ = start_network(app, &shared, net);
@@ -503,7 +519,12 @@ pub fn run() {
             let auto_network = store
                 .active_id
                 .as_ref()
-                .and_then(|id| store.networks.iter().find(|n| &n.id == id && n.auto_connect))
+                .and_then(|id| {
+                    store
+                        .networks
+                        .iter()
+                        .find(|n| &n.id == id && n.auto_connect)
+                })
                 .cloned();
 
             let core = CoreState {

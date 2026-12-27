@@ -46,14 +46,56 @@ easytier-core          # sem parâmetros; não exige root
 
 e adicione `tcp://<ip-da-vps>:11010` nos nós públicos do cliente. Libere a porta `11010` (TCP/UDP) no firewall.
 
+## CLI para servidores Linux (`clarp`)
+
+Além do cliente desktop, o projeto tem um cliente headless (`clarp`) para servidores Linux (testado em Ubuntu Server), sem interface gráfica, usando o mesmo motor EasyTier e o mesmo formato de rede/convite. O CLI usa um diretório de dados isolado do app desktop (`$XDG_DATA_HOME/cloud-larp-cli` ou `~/.local/share/cloud-larp-cli`; pode ser sobrescrito por `CLOUD_LARP_CLI_DATA_DIR`) e não exige login.
+
+```sh
+# 1. Gerar uma rede (nome + senha) e salvar localmente (não conecta)
+clarp gen
+clarp gen -n minha-sala
+
+# 2. Salvar uma rede existente (também não conecta)
+clarp sneak minha-sala -p <senha>
+clarp sneak -l 'larp://join/minha-sala?s=<senha>'
+echo '<senha>' | clarp sneak minha-sala -p -     # lê da entrada padrão
+
+# 3. Listar redes salvas (senha mascarada por padrão)
+clarp index
+clarp index --show-secrets
+
+# 4. Conectar (exige root/sudo no Ubuntu Server para criar a interface TUN)
+sudo clarp hop minha-sala
+clarp hop minha-sala --no-tun --wait 10          # apenas testes, sem root/TUN
+
+# 5. Consultar estado, IP virtual e peers
+clarp status
+clarp status --json
+
+# 6. Desconectar / remover rede salva
+clarp bail
+clarp drop minha-sala
+```
+
+- Todos os comandos aceitam `--json` (saída de dados em stdout; erros em JSON no stderr).
+- Códigos de saída: `0` sucesso, `1` erro operacional, `2` uso/validação, `3` privilégio insuficiente.
+- `hop` inicia o `easytier-core` como daemon destacado (sobrevive ao fim do comando); o PID fica em `easytier.pid` e o log em `easytier.log` dentro do diretório de dados do CLI.
+- Os binários `easytier-core` e `easytier-cli` são procurados no diretório do `clarp`, em `<data_dir>/bin`, em `CLOUD_LARP_ET_BIN_DIR`, nos sidecars de desenvolvimento (`src-tauri/binaries`) e no `PATH`.
+- Nós públicos seguem a mesma configuração do desktop: `CLOUD_LARP_PUBLIC_NODES`, arquivo `public_nodes.txt` no diretório de dados do CLI ou a lista padrão.
+- O pacote gerado no CI (`clarp-linux-<arch>.tar.gz` e `.deb`) inclui o `clarp` e os dois binários do EasyTier.
+
 ## Desenvolvimento e build
+
+O repositório é um workspace Cargo (`crates/clarp-core`, `crates/clarp` e `src-tauri`).
 
 ```sh
 pnpm install
 pnpm easytier:fetch        # baixa easytier-core + easytier-cli v2.7.2 com verificação SHA256
-pnpm check                 # tsc + cargo check
-cargo test --manifest-path src-tauri/Cargo.toml
-pnpm tauri dev             # roda o cliente em modo desenvolvimento
+pnpm check                 # tsc + cargo check --workspace + testes do CLI/core
+cargo test --workspace
+cargo run -p clarp -- --help   # equivalente a `pnpm cli -- --help`
+cargo build --release -p clarp # gera target/release/clarp (Linux)
+pnpm tauri dev             # roda o cliente desktop em modo desenvolvimento
 pnpm tauri build           # gera instalador (.deb / .rpm / AppImage no Linux, .msi/.exe no Windows)
 ```
 
@@ -71,6 +113,7 @@ O workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) gera os 
 | Windows ARM64 | `.msi` (WiX) |
 | Linux x64 | `.deb` e `.rpm` |
 | Linux ARM64 | `.deb` e `.rpm` |
+| CLI Linux x64/ARM64 | `clarp-linux-<arch>.tar.gz` e `clarp_<versao>_<arch>.deb` |
 
 Ele é disparado manualmente na aba **Actions** (*Run workflow*), em pull requests e ao enviar uma tag `v*` (ex.: `v0.1.0`). Em qualquer execução os instaladores ficam disponíveis como artefatos do workflow; ao enviar uma tag `v*`, também é publicada uma **GitHub Release** com os arquivos e `SHA256SUMS`.
 
@@ -78,10 +121,12 @@ Ele é disparado manualmente na aba **Actions** (*Run workflow*), em pull reques
 
 ```text
 assets/                  # banner/logo e branding
-.github/workflows/       # builds automatizados (Windows, .deb, .rpm)
-sdd/                     # constituição, steering e specs (001, 002)
-ui/                      # interface HTML/CSS/TypeScript
-src-tauri/               # backend Rust (config, ciclo de vida do core, tray, IPC)
+.github/workflows/       # builds automatizados (desktop Windows/Linux e CLI Linux)
+sdd/                     # constituição, steering e specs (001–004)
+ui/                      # interface HTML/CSS/TypeScript do desktop
+crates/clarp-core/       # lógica compartilhada (config, convites, ciclo de vida EasyTier)
+crates/clarp/            # CLI headless `clarp` (Linux)
+src-tauri/               # app desktop (Tauri, tray, IPC)
 scripts/                 # geração de ícones e download dos sidecars EasyTier
 licenses/                # texto da LGPL-3.0 do motor
 ```

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "easytier:fetch": "node scripts/fetch-easytier.mjs",
-    "check": "tsc --noEmit && cargo check --manifest-path src-tauri/Cargo.toml"
+    "cli": "cargo run -p clarp --",
+    "check": "tsc --noEmit && cargo check --workspace && cargo test -p clarp-core -p clarp"
   },
   "devDependencies": {
     "@tauri-apps/api": "^2.13.0",
